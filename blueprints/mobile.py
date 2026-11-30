@@ -5,7 +5,7 @@ from utils import verify_password, login_required, log_action
 
 mobile_bp = Blueprint("mobile", __name__, template_folder="../templates/mobile")
 
-BELONG_OPTIONS = ["方一", "方二", "方三", "方向盘", "踏板", "基座", "支架", "其他"]
+BELONG_OPTIONS = ["方向盘", "踏板", "基座", "支架", "其他"]
 
 
 # ============================================================

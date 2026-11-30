@@ -24,7 +24,7 @@ from config import Config
 
 admin_bp = Blueprint("admin", __name__, template_folder="../templates/admin")
 
-BELONG_OPTIONS = ["方一", "方二", "方三", "方向盘", "踏板", "基座", "支架", "其他"]
+BELONG_OPTIONS = ["方向盘", "踏板", "基座", "支架", "其他"]
 
 ALLOWED_EXT = {"png", "jpg", "jpeg", "gif", "webp"}
 
@@ -123,7 +123,7 @@ def materials():
     kw_cat0 = request.args.get("category_0", "").strip()
     kw_cat = request.args.get("category", "").strip()
     page = int(request.args.get("page", 1))
-    size = 30
+    size = 500
     sort = request.args.get("sort", "material_no")
     order = request.args.get("order", "asc")
     if sort not in ("material_no", "name", "quantity", "updated_at", "category"):

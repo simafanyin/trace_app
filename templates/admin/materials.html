@@ -161,12 +161,12 @@
         第 {{ page }} 页 / 共 {{ ((total - 1) // size) + 1 if total > 0 else 1 }} 页
       </span>
       {% if page > 1 %}
-        <a href="{{ build_url(page=page-1) }}">上一页</a>
+        <a href="{{ build_url(sort=sort, order=order, page=page-1) }}">上一页</a>
       {% else %}
         <span class="disabled">上一页</span>
       {% endif %}
       {% if page * size < total %}
-        <a href="{{ build_url(page=page+1) }}">下一页</a>
+        <a href="{{ build_url(sort=sort, order=order, page=page+1) }}">下一页</a>
       {% else %}
         <span class="disabled">下一页</span>
       {% endif %}

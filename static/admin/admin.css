@@ -19,19 +19,12 @@ body{margin:0;background:#f5f6f8;color:#222}
 .nav .logout{margin-top:20px;color:#f87171}
 .main{flex:1;padding:24px}
 .main h1{font-size:22px;margin:0 0 20px}
-.filter{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
-.filter input,.filter select{padding:7px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:14px}
 button,.btn{padding:7px 14px;border:0;border-radius:6px;background:#3b82f6;color:#fff;cursor:pointer;font-size:14px;text-decoration:none;display:inline-block}
 button:hover,.btn:hover{background:#2563eb}
-table.table{width:100%;border-collapse:collapse;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.06)}
-table.table th,table.table td{padding:10px 12px;border-bottom:1px solid #e5e7eb;text-align:left;font-size:13px}
-table.table th{background:#f9fafb;font-weight:600}
-.pager{margin-top:16px;display:flex;gap:10px;align-items:center}
-.pager a{color:#3b82f6;text-decoration:none}
 .modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.4);justify-content:center;align-items:flex-start;padding-top:60px;z-index:100}
 .modal-box{background:#fff;border-radius:10px;padding:24px;width:420px;max-width:92vw;display:flex;flex-direction:column;gap:10px}
 .modal-box h3{margin:0 0 8px}
-.modal-box input,.modal-box select,.modal-box textarea{padding:9px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:14px}
+.modal-box input,.modal-box select,.modal-box textarea{padding:9px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:14px}
 .modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px}
 .card{background:#fff;border-radius:10px;padding:20px;display:flex;flex-direction:column;gap:8px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
@@ -114,25 +107,12 @@ table.table th{background:#f9fafb;font-weight:600}
   }
 
   /* ============ 二维码页面 ============ */
-.qr-grid{
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 16px;
-}
-.qr-item{
-  background: #fff;
-  border-radius: 8px;
-  padding: 12px;
-  text-align: center;
-  box-shadow: 0 1px 3px rgba(0,0,0,.06);
-}
-.qr-item img{ width: 100%; max-width: 130px; }
+
 .qr-no{ font-weight: 600; font-size: 13px; margin-top: 6px; }
-.qr-name{ color: #6b7280; font-size: 12px; }
-.hint{ color: #6b7280; font-size: 13px; margin-left: 8px; }
+.hint-qr{ color: #6b7280; font-size: 13px; margin-left: 8px; }
 
 /* ============ 二维码页面：查找条布局 ============ */
-body.admin-body .filter-bar{
+body.admin-body .filter-bar .filter-bar-qr{
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -143,8 +123,9 @@ body.admin-body .filter-bar .filter-actions{
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  margin-top: 10px;
 }
-body.admin-body .filter-bar .filter-actions .hint{
+body.admin-body .filter-bar .filter-actions .hint-qr{
   color: #6b7280;
   font-size: 13px;
 }
@@ -248,51 +229,6 @@ body.admin-body .table-scroll .qr-empty{
 .btn-reset{ background: #6b7280; }
 .btn-reset:hover{ background: #4b5563; }
 
-/* ============ 图片缩略图 ============ */
-.thumb{
-  width: 52px;
-  height: 52px;
-  object-fit: cover;
-  border-radius: 6px;
-  cursor: zoom-in;
-  border: 1px solid #e5e7eb;
-  background: #f3f4f6;
-  display: block;
-  transition: box-shadow .15s;
-}
-.thumb:hover{ box-shadow: 0 0 0 2px #3b82f6; }
-.no-img{ color: #9ca3af; font-size: 13px; }
-
-.preview{
-  max-width: 160px;
-  max-height: 160px;
-  object-fit: contain;
-  border: 1px solid #d1d5db;
-  border-radius: 6px;
-  cursor: zoom-in;
-}
-.upload-line{ font-size: 14px; color: #374151; display: flex; align-items: center; gap: 10px; }
-.current-img-wrap{ display: flex; align-items: center; gap: 10px; font-size: 14px; color: #374151; }
-.remove-line{ font-size: 13px; color: #6b7280; display: flex; align-items: center; gap: 6px; }
-
-/* ============ 图片放大浮层 ============ */
-.big-img-layer{
-  display: none;
-  position: fixed;
-  inset: 0;
-  background: rgba(0,0,0,.75);
-  justify-content: center;
-  align-items: center;
-  z-index: 200;
-  cursor: zoom-out;
-}
-.big-img-layer img{
-  max-width: 92vw;
-  max-height: 92vh;
-  border-radius: 8px;
-  box-shadow: 0 10px 40px rgba(0,0,0,.5);
-}
-
 /* ============================================================
    物料管理页面：只滚列表 + 表头固定
    前提：<body class="admin-body ...">
@@ -319,6 +255,11 @@ body.admin-body .nav{
   overflow-y: auto;
   overflow-x: hidden;
   box-sizing: border-box;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+body.admin-body .nav::-webkit-scrollbar{
+  width: 0; height: 0; display: none;
 }
 
 /* ---- 主区：纵向 flex，自身不滚 ---- */
@@ -330,6 +271,8 @@ body.admin-body .main{
   flex-direction: column;
   overflow: hidden;
   padding: 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none; 
 }
 
 /* ---- 页面标题：固定 ---- */
@@ -373,6 +316,8 @@ body.admin-body .table-scroll{
   background: #fff;
   border-radius: 8px;
   box-shadow: 0 1px 3px rgba(0,0,0,.06);
+  scrollbar-width: thin;                    /* Firefox: 细滚动条 */
+  scrollbar-color: #cbd5e1 transparent;     /* Firefox: 滑块色 / 轨道色 */
 }
 
 /* ---- 表格基础 ---- */
@@ -423,43 +368,32 @@ body.admin-body .main > .pager{
 }
 
 /* ============================================================
-   隐藏滚动条（保留滚动功能）
+   滚动条（保留滚动功能）
    ============================================================ */
 
-/* 1) .table-scroll 容器：隐藏滚动条，仍可滚动 */
-body.admin-body .table-scroll{
-  scrollbar-width: none;          /* Firefox */
-  -ms-overflow-style: none;       /* IE / 老 Edge */
-}
+/* Chrome / Edge / Safari */
 body.admin-body .table-scroll::-webkit-scrollbar{
-  width: 0;
-  height: 0;
-  display: none;                  /* Chrome / Edge / Safari */
+  width: 10px;          /* 纵向滚动条宽度 */
+  height: 10px;         /* 横向滚动条高度 */
+}
+body.admin-body .table-scroll::-webkit-scrollbar-track{
+  background: #f1f5f9;
+  border-radius: 5px;
+}
+body.admin-body .table-scroll::-webkit-scrollbar-thumb{
+  background: #cbd5e1;
+  border-radius: 5px;
+  border: 2px solid #f1f5f9;   /* 让滑块看起来更细 */
+}
+body.admin-body .table-scroll::-webkit-scrollbar-thumb:hover{
+  background: #94a3b8;
+}
+/* 横纵滚动条交汇的角落 */
+body.admin-body .table-scroll::-webkit-scrollbar-corner{
+  background: #f1f5f9;
 }
 
-/* 2) 左侧导航：同样隐藏滚动条 */
-body.admin-body .nav{
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-body.admin-body .nav::-webkit-scrollbar{
-  width: 0;
-  height: 0;
-  display: none;
-}
-
-/* 3) 主区（保险起见） */
-body.admin-body .main{
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-body.admin-body .main::-webkit-scrollbar{
-  width: 0;
-  height: 0;
-  display: none;
-}
-
-/* 4) 弹框内部（若内容超长也隐藏滚动条） */
+/*弹框内部（若内容超长也隐藏滚动条） */
 body.admin-body .modal-box{
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -978,7 +912,7 @@ body.admin-body .modal-box::-webkit-scrollbar{
 .filter-label input[type="month"]{
   padding: 7px 10px;
   border: 1px solid #d1d5db;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 14px;
   background: #fff;
 }
