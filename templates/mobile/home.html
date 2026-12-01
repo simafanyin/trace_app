@@ -76,6 +76,9 @@
 </section>
 
 <script>
+/* ============================================================
+   1. 搜索过滤（纯前端）
+   ============================================================ */
 (function () {
   const input    = document.getElementById('listSearch');
   const clearBtn = document.getElementById('clearSearch');
@@ -127,6 +130,48 @@
   }
 
   applyFilter();
+})();
+
+/* ============================================================
+   2. 回首页后定位到上次操作的物料
+      —— 由入库/出库/盘点提交前写入 sessionStorage
+         key = 'mobile_last_material'（物料号原值）
+   ============================================================ */
+(function scrollToLastMaterial() {
+  const no = sessionStorage.getItem('mobile_last_material');
+  if (!no) return;
+  sessionStorage.removeItem('mobile_last_material');   // 用完即清
+
+  const key  = no.toLowerCase();
+  const list = document.getElementById('materialList');
+  if (!list) return;
+
+  const el = Array.from(list.querySelectorAll('.m-list-item'))
+    .find(a => (a.dataset.no || '') === key);
+  if (!el) return;
+
+  // 若该物料被搜索框过滤掉了，先清空搜索，保证可见
+  const searchInput = document.getElementById('listSearch');
+  if (searchInput && searchInput.value) {
+    searchInput.value = '';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  // 优先：内部滚动容器 .m-list
+  const scroller = document.querySelector('.m-list');
+  if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+    const offset = el.offsetTop - list.offsetTop - 12;
+    scroller.scrollTop = Math.max(0, offset);
+  } else {
+    // body 滚动
+    const top = el.getBoundingClientRect().top + window.scrollY - 80;
+    window.scrollTo(0, Math.max(0, top));
+  }
+
+  // 短暂高亮，帮助用户定位
+  el.style.transition = 'background .3s';
+  el.style.background = '#fef3c7';
+  setTimeout(() => { el.style.background = ''; }, 1200);
 })();
 </script>
 {% endblock %}

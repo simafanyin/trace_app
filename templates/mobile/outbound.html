@@ -48,14 +48,16 @@ document.getElementById('outboundForm').addEventListener('submit', async (e) => 
   e.preventDefault();
   const form = e.target;
 
-  // 归属必填
   if (!form.belong.value) { alert('请选择归属'); return; }
 
-  // 数量校验
   const qty = parseInt(form.quantity.value || '0', 10);
   const max = parseInt(form.quantity.max || '0', 10);
   if (qty <= 0) { alert('领用数量必须大于 0'); return; }
   if (max && qty > max) { alert('领用数量不能超过库存'); return; }
+
+  // ★ 记录本次操作的物料号，供回首页定位
+  const no = (form.material_no.value || '').trim();
+  if (no) sessionStorage.setItem('mobile_last_material', no);
 
   const btn = form.querySelector('button[type=submit]');
   btn.disabled = true;
@@ -65,10 +67,12 @@ document.getElementById('outboundForm').addEventListener('submit', async (e) => 
     if (j.ok) {
       location.href = j.redirect;
     } else {
+      sessionStorage.removeItem('mobile_last_material');   // 失败清除
       alert(j.msg || '失败');
       btn.disabled = false;
     }
   } catch (err) {
+    sessionStorage.removeItem('mobile_last_material');
     alert('网络错误：' + err.message);
     btn.disabled = false;
   }

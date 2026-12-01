@@ -33,16 +33,23 @@ document.getElementById('stocktakeForm').addEventListener('submit', async (e) =>
   const form = e.target;
   const btn  = form.querySelector('button[type=submit]');
   btn.disabled = true;
+
+  // ★ 记录本次操作的物料号
+  const no = (form.material_no.value || '').trim();
+  if (no) sessionStorage.setItem('mobile_last_material', no);
+
   try {
     const r = await fetch('', { method: 'POST', body: new FormData(form) });
     const j = await r.json();
     if (j.ok) {
       location.href = j.redirect;
     } else {
+      sessionStorage.removeItem('mobile_last_material');
       alert(j.msg || '失败');
       btn.disabled = false;
     }
   } catch (err) {
+    sessionStorage.removeItem('mobile_last_material');
     alert('网络错误：' + err.message);
     btn.disabled = false;
   }
