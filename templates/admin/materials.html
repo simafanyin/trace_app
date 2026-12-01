@@ -634,9 +634,17 @@ function hideBig(){
 /* ============ 新增/编辑：提交 ============ */
 async function submitJson(e, form){
   e.preventDefault();
+
+  // 保存前记录表格滚动位置（编辑/新增都走这里）
+  const scroller = document.querySelector('.table-scroll');
+  if (scroller) {
+    sessionStorage.setItem('materials_scrollTop', scroller.scrollTop);
+  }
+
   const r = await fetch(form.action, {method:'POST', body:new FormData(form)});
   const j = await r.json();
-  if (j.ok) location.reload(); else alert(j.msg || '失败');
+  if (j.ok) location.reload();
+  else alert(j.msg || '失败');
   return false;
 }
 
@@ -965,5 +973,17 @@ async function openDetail(no){
     bindLookup(document.getElementById('mKwName'), document.getElementById('mKwNameDrop'),
               { fillField: 'name' });
   })();
+
+  /* ============ 恢复表格滚动位置（编辑保存后） ============ */
+(function restoreScroll() {
+  const scroller = document.querySelector('.table-scroll');
+  if (!scroller) return;
+  const saved = sessionStorage.getItem('materials_scrollTop');
+  if (saved !== null) {
+    scroller.scrollTop = parseInt(saved, 10) || 0;
+    sessionStorage.removeItem('materials_scrollTop');   // 用完即清，避免影响下次
+  }
+})();
+
 </script>
 {% endblock %}
