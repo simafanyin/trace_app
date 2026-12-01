@@ -944,7 +944,7 @@ body.admin-body .modal-box::-webkit-scrollbar{
 
 .chart-body{
   position: relative;
-  height: 360px;
+  height: 360px;          /* 日/周/月共用；如日图标签密可单独调高 */
 }
 .chart-body canvas{
   width: 100% !important;
@@ -952,31 +952,62 @@ body.admin-body .modal-box::-webkit-scrollbar{
   cursor: pointer;
 }
 
-.chart-select-row{
+/* ============ Lookup 联想输入 ============ */
+.lookup-wrap{
+  position: relative;
+  display: inline-block;
+}
+.lookup-wrap input{
+  /* 沿用 .filter input 的样式，无需重复；仅保底宽度 */
+  min-width: 160px;
+}
+.lookup-drop{
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  min-width: 100%;
+  max-width: 320px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.12);
+  padding: 4px;
+}
+.lookup-item{
   display: flex;
-  align-items: center;
   gap: 10px;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
-}
-.chart-select-row label{
-  display: flex; align-items: center; gap: 6px;
-  font-size: 13px; color: #374151;
-}
-.chart-select-row input{
+  align-items: baseline;
   padding: 7px 10px;
-  border: 1px solid #d1d5db;
   border-radius: 6px;
-  font-size: 14px;
-  width: 220px;
+  cursor: pointer;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.chart-select-row button{
-  padding: 7px 14px;
-  border: 0; border-radius: 6px;
-  background: #3b82f6; color: #fff;
-  cursor: pointer; font-size: 14px;
+.lookup-item:hover,
+.lookup-item.active{
+  background: #eff6ff;
 }
-.chart-select-row button:hover{ background: #2563eb; }
+.lookup-item .lk-no{
+  color: #2563eb;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+.lookup-item .lk-name{
+  color: #4b5563;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 下拉滚动条美化 */
+.lookup-drop::-webkit-scrollbar{ width: 6px; }
+.lookup-drop::-webkit-scrollbar-thumb{
+  background: #cbd5e1; border-radius: 3px;
+}
 
 /* ============================================================
    某天明细弹框
@@ -1081,11 +1112,6 @@ body.admin-body .modal-box::-webkit-scrollbar{
 @media (max-width: 720px){
   .chart-body{ height: 280px; }
   .chart-title{ flex-direction: column; align-items: flex-start; gap: 4px; }
-  .chart-select-row input{ width: 100%; }
-  .dd-modal{ width: 96vw; }
-  .dd-groups{ padding: 10px 14px; gap: 6px; }
-  .dd-group-chip{ min-width: auto; padding: 6px 10px; }
-  .dd-table th, .dd-table td{ padding: 8px 10px; font-size: 12px; }
 }
 
 /* 人员管理：非系统管理员的提示文字 */
@@ -1107,3 +1133,45 @@ body.admin-body .modal-box::-webkit-scrollbar{
     cursor: help;
     color: #4b5563;
   }
+
+  /* ============================================================
+   导出 Loading 遮罩
+   ============================================================ */
+.loading-mask{
+  position: fixed;
+  inset: 0;
+  z-index: 300;                 /* 高于 .modal(100) / .big-img-layer(200) */
+  background: rgba(0,0,0,.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.loading-box{
+  background: #fff;
+  border-radius: 12px;
+  padding: 26px 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  box-shadow: 0 10px 40px rgba(0,0,0,.2);
+  min-width: 200px;
+}
+.loading-spinner{
+  width: 34px;
+  height: 34px;
+  border: 3px solid #e5e7eb;
+  border-top-color: #3b82f6;
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
+}
+@keyframes spin{
+  to { transform: rotate(360deg); }
+}
+.loading-text{
+  font-size: 14px;
+  color: #374151;
+  text-align: center;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}

@@ -15,8 +15,15 @@
     <!-- 查找条件 -->
     <div class="filter-bar">
       <form class="filter" id="statsForm" onsubmit="return false;">
-        <input name="no" id="kwNo" placeholder="物料号">
-        <input name="name" id="kwName" placeholder="物料名称">
+        <div class="lookup-wrap">
+          <input name="no" id="kwNo" placeholder="物料号（输入联想）" autocomplete="off">
+          <div class="lookup-drop" id="kwNoDrop"></div>
+        </div>
+        
+        <div class="lookup-wrap">
+          <input name="name" id="kwName" placeholder="物料名称（输入联想）" autocomplete="off">
+          <div class="lookup-drop" id="kwNameDrop"></div>
+        </div>
 
         <label class="filter-label">
           开始月份 <span class="req">*</span>
@@ -36,30 +43,39 @@
     <div class="table-scroll">
       <div class="stats-content">
 
+        <!-- 日趋势 -->
         <section class="chart-card">
           <div class="chart-title">
-            领用趋势（按天，按归属）
-            <span class="chart-sub" id="lineSub"></span>
-            <span class="chart-tip">（点击某一天查看明细）</span>
+            领用趋势 · 按日
+            <span class="chart-sub" id="daySub"></span>
+            <span class="chart-tip">（虚线 = 平均值，点击某天查看明细）</span>
           </div>
           <div class="chart-body">
-            <canvas id="lineChart"></canvas>
+            <canvas id="dayChart"></canvas>
           </div>
         </section>
 
+        <!-- 周趋势 -->
         <section class="chart-card">
           <div class="chart-title">
-            各归属领用次数
-            <span class="chart-sub" id="pieSub"></span>
-          </div>
-          <div class="chart-select-row">
-            <label>物料号
-              <input id="pieNo" placeholder="如 M001，必填">
-            </label>
-            <button type="button" onclick="loadPie()">更新饼图</button>
+            领用趋势 · 按周
+            <span class="chart-sub" id="weekSub"></span>
+            <span class="chart-tip">（虚线 = 平均值）</span>
           </div>
           <div class="chart-body">
-            <canvas id="pieChart"></canvas>
+            <canvas id="weekChart"></canvas>
+          </div>
+        </section>
+
+        <!-- 月趋势 -->
+        <section class="chart-card">
+          <div class="chart-title">
+            领用趋势 · 按月
+            <span class="chart-sub" id="monthSub"></span>
+            <span class="chart-tip">（虚线 = 平均值）</span>
+          </div>
+          <div class="chart-body">
+            <canvas id="monthChart"></canvas>
           </div>
         </section>
 
@@ -79,7 +95,6 @@
     </div>
 
     <div class="dd-summary" id="ddSummary"></div>
-
     <div class="dd-groups" id="ddGroups"></div>
 
     <div class="dd-body">
@@ -106,50 +121,47 @@
 </div>
 
 <script>
-let lineChartInstance = null;
-let pieChartInstance  = null;
+/* ============ 状态 ============ */
+const chartInstances = { day: null, week: null, month: null };
 
 const BELONG_COLORS = {
-  '方一':    '#3b82f6',
-  '方二':    '#10b981',
-  '方三':    '#f59e0b',
-  '方向盘':  '#ef4444',
-  '踏板':    '#8b5cf6',
-  '基座':    '#06b6d4',
-  '支架':    '#ec4899',
-  '其他':    '#6b7280',
+  '方一':   '#3b82f6',
+  '方二':   '#10b981',
+  '方三':   '#f59e0b',
+  '方向盘': '#ef4444',
+  '踏板':   '#8b5cf6',
+  '基座':   '#06b6d4',
+  '支架':   '#ec4899',
+  '其他':   '#6b7280',
 };
 
 function colorForBelong(name, idx) {
   if (BELONG_COLORS[name]) return BELONG_COLORS[name];
-  const fallback = ['#6366f1', '#14b8a6', '#f97316', '#a855f7', '#22c55e', '#eab308'];
+  const fallback = ['#6366f1','#14b8a6','#f97316','#a855f7','#22c55e','#eab308'];
   return fallback[idx % fallback.length];
 }
 
-function escapeHtml(s) {
-  if (s == null) return '';
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+function openModal(id){ document.getElementById(id).style.display = 'flex'; }
+function closeModal(id){ document.getElementById(id).style.display = 'none'; }
 
-function openModal(id) { document.getElementById(id).style.display = 'flex'; }
-function closeModal(id) { document.getElementById(id).style.display = 'none'; }
+/* 绑定两个框 */
+/* 绑定数据统计页两个框 */
+(function bindStatsLookup() {
+  bindLookup(document.getElementById('kwNo'),   document.getElementById('kwNoDrop'),
+             { fillField: 'material_no' });
+  bindLookup(document.getElementById('kwName'), document.getElementById('kwNameDrop'),
+             { fillField: 'name' });
+})();
 
-// ---------- 初始化当前月 ----------
+/* ============ 初始化当前月 ============ */
 (function initMonths() {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const ym = `${y}-${m}`;
+  const ym = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   document.getElementById('startMonth').value = ym;
   document.getElementById('endMonth').value = ym;
 })();
 
-// ---------- 校验 ----------
+/* ============ 校验 ============ */
 function validateMonths() {
   const s = document.getElementById('startMonth').value;
   const e = document.getElementById('endMonth').value;
@@ -160,12 +172,12 @@ function validateMonths() {
 
 function currentFilters() {
   return {
-    no: document.getElementById('kwNo').value.trim(),
+    no:   document.getElementById('kwNo').value.trim(),
     name: document.getElementById('kwName').value.trim(),
   };
 }
 
-// ---------- 加载 ----------
+/* ============ 加载 ============ */
 async function loadCharts() {
   const m = validateMonths();
   if (!m) return;
@@ -176,136 +188,157 @@ async function loadCharts() {
     start_month: m.s, end_month: m.e,
   });
 
-  await loadLine(q);
-
-  const pieNo = document.getElementById('pieNo').value.trim();
-  if (pieNo) await loadPie();
-  else clearPie();
+  await loadTrend(q);
 }
 
-async function loadLine(q) {
+async function loadTrend(q) {
   try {
-    const r = await fetch('/api/stats/daily_by_belong?' + q.toString(),
-                          {headers: {'Accept': 'application/json'}});
+    const r = await fetch('/admin/api/stats/trend?' + q.toString(),
+                          { headers: { 'Accept': 'application/json' } });
     if (!r.ok) {
       console.error('HTTP', r.status, (await r.text()).slice(0, 300));
-      alert('折线图接口返回 ' + r.status);
+      alert('趋势接口返回 ' + r.status);
       return;
     }
     const j = await r.json();
     if (!j.ok) { alert(j.msg || '查询失败'); return; }
 
-    document.getElementById('lineSub').textContent =
-      `共 ${j.labels.length} 天，${j.series.length} 个归属`;
-
-    drawLine(j.labels, j.series);
+    drawTrend('day',   j.day,   'dayChart',   'daySub',   '日');
+    drawTrend('week',  j.week,  'weekChart',  'weekSub',  '周');
+    drawTrend('month', j.month, 'monthChart', 'monthSub', '月');
   } catch (err) {
-    alert('折线图加载失败：' + err.message);
+    alert('趋势加载失败：' + err.message);
   }
 }
 
-async function loadPie() {
-  const m = validateMonths();
-  if (!m) return;
-  const pieNo = document.getElementById('pieNo').value.trim();
-  if (!pieNo) { alert('请填写物料号'); return; }
+/* ============ 平均值虚线插件 ============ */
+/* 平均值虚线插件：每次绘制时读 chart.$avg */
+function makeAvgLinePlugin() {
+  return {
+    id: 'avgLine',
+    afterDatasetsDraw(chart) {
+      const avg = chart.$avg;
+      if (avg == null || isNaN(avg)) return;
 
-  const q = new URLSearchParams({
-    no: pieNo, start_month: m.s, end_month: m.e,
+      const { ctx, chartArea, scales } = chart;
+      const y = scales.y.getPixelForValue(avg);
+      if (y < chartArea.top || y > chartArea.bottom) return;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#ef4444';
+      ctx.moveTo(chartArea.left, y);
+      ctx.lineTo(chartArea.right, y);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ef4444';
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(`平均 ${avg}`, chartArea.right - 6, y - 4);
+      ctx.restore();
+    }
+  };
+}
+
+/**
+ * 只统计可见 dataset 的所有柱子数值，求算术平均
+ * @returns {number}
+ */
+ function recomputeAvg(chart) {
+  const vals = [];
+  chart.data.datasets.forEach((ds, i) => {
+    if (!chart.isDatasetVisible(i)) return;
+    (ds.data || []).forEach(v => {
+      if (typeof v === 'number' && !isNaN(v)) vals.push(v);
+    });
   });
+  if (!vals.length) return 0;
+  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  return Math.round(avg * 100) / 100;   // 保留 2 位
+}
 
-  try {
-    const r = await fetch('/api/stats/pie_by_belong?' + q.toString(),
-                          {headers: {'Accept': 'application/json'}});
-    if (!r.ok) {
-      console.error('HTTP', r.status, (await r.text()).slice(0, 300));
-      alert('饼图接口返回 ' + r.status);
-      return;
-    }
-    const j = await r.json();
-    if (!j.ok) { alert(j.msg || '查询失败'); return; }
+/* ============ 柱状图 ============ */
+function drawTrend(granularity, payload, canvasId, subId, cnName) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
 
-    if (!j.labels.length) {
-      document.getElementById('pieSub').textContent = '无领用记录';
-      clearPie();
-      return;
-    }
-
-    const total = j.values.reduce((a, b) => a + b, 0);
-    document.getElementById('pieSub').textContent =
-      `物料 ${pieNo}，共 ${total} 次领用`;
-
-    drawPie(j.labels, j.values);
-  } catch (err) {
-    alert('饼图加载失败：' + err.message);
+  if (chartInstances[granularity]) {
+    chartInstances[granularity].destroy();
+    chartInstances[granularity] = null;
   }
-}
 
-function resetStats() {
-  document.getElementById('kwNo').value = '';
-  document.getElementById('kwName').value = '';
-  document.getElementById('pieNo').value = '';
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const ym = `${y}-${m}`;
-  document.getElementById('startMonth').value = ym;
-  document.getElementById('endMonth').value = ym;
-  if (lineChartInstance) { lineChartInstance.destroy(); lineChartInstance = null; }
-  clearPie();
-  document.getElementById('lineSub').textContent = '';
-}
-
-// ---------- 折线图 ----------
-function drawLine(labels, series) {
-  const ctx = document.getElementById('lineChart').getContext('2d');
-  if (lineChartInstance) lineChartInstance.destroy();
+  const { labels, series, avg } = payload;
 
   const datasets = series.map((s, i) => ({
     label: s.belong,
     data: s.data,
+    backgroundColor: colorForBelong(s.belong, i),
     borderColor: colorForBelong(s.belong, i),
-    backgroundColor: colorForBelong(s.belong, i) + '33',
-    tension: 0.25,
-    fill: false,
-    pointRadius: 2,
-    pointHoverRadius: 5,
-    borderWidth: 2,
+    borderWidth: 1,
+    borderRadius: 4,
+    maxBarThickness: 42,
+    // 记录原始颜色，隐藏后可恢复
+    _origBg: colorForBelong(s.belong, i),
   }));
 
-  lineChartInstance = new Chart(ctx, {
-    type: 'line',
+  const chart = new Chart(canvas.getContext('2d'), {
+    type: 'bar',
     data: { labels, datasets },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       onClick: (evt, elements, chart) => {
+        if (granularity !== 'day') return;
         let idx = null;
         if (elements && elements.length) idx = elements[0].index;
         else {
           const x = evt.x;
           if (x == null) return;
-          const xScale = chart.scales.x;
-          idx = Math.round(xScale.getValueForPixel(x));
+          idx = Math.round(chart.scales.x.getValueForPixel(x));
         }
         const day = chart.data.labels[idx];
         if (day) showDayDetail(day);
       },
       plugins: {
-        legend: { position: 'top' },
+        legend: {
+          position: 'top',
+          onClick: (e, legendItem, legend) => {
+            // 复用 Chart.js 默认的切换逻辑
+            const chart = legend.chart;
+            const idx = legendItem.datasetIndex;
+            chart.setDatasetVisibility(idx, !chart.isDatasetVisible(idx));
+            // 重算平均
+            chart.$avg = recomputeAvg(chart);
+            chart.update();
+            // 更新副标题
+            updateSubText(granularity, chart, cnName);
+          },
+        },
         tooltip: {
           callbacks: {
             title: (items) => items[0]?.label || '',
             label: (ctx) => `${ctx.dataset.label}：${ctx.parsed.y} 件`,
-            afterBody: () => '点击查看明细',
+            footer: (items) => {
+              const chart = items[0]?.chart;
+              return chart && chart.$avg != null ? `平均：${chart.$avg}` : '';
+            },
           },
         },
       },
       scales: {
         x: {
-          title: { display: true, text: '日期' },
-          ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 20 },
+          stacked: false,
+          title: { display: true, text: cnName === '日' ? '日期' : cnName },
+          ticks: {
+            maxRotation: granularity === 'day' ? 45 : 0,
+            autoSkip: true,
+            maxTicksLimit: granularity === 'day' ? 30 : 20,
+          },
         },
         y: {
           beginAtZero: true,
@@ -314,62 +347,62 @@ function drawLine(labels, series) {
         },
       },
     },
+    plugins: [makeAvgLinePlugin()],
   });
-}
 
-// ---------- 饼图 ----------
-function drawPie(labels, values) {
-  const ctx = document.getElementById('pieChart').getContext('2d');
-  if (pieChartInstance) pieChartInstance.destroy();
-
-  pieChartInstance = new Chart(ctx, {
-    type: 'pie',
-    data: {
-      labels,
-      datasets: [{
-        data: values,
-        backgroundColor: labels.map((l, i) => colorForBelong(l, i)),
-        borderColor: '#fff',
-        borderWidth: 2,
-      }],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        legend: { position: 'right' },
-        tooltip: {
-          callbacks: {
-            label: (ctx) => {
-              const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
-              const v = ctx.parsed;
-              const pct = total ? ((v / total) * 100).toFixed(1) : 0;
-              return `${ctx.label}：${v} 次（${pct}%）`;
-            },
-          },
-        },
-      },
-    },
-  });
-}
-
-function clearPie() {
-  document.getElementById('pieSub').textContent = '';
-  if (pieChartInstance) {
-    pieChartInstance.destroy();
-    pieChartInstance = null;
+  function updateSubText(granularity, chart, cnName) {
+    const total = chart.data.datasets.length;
+    let visible = 0;
+    chart.data.datasets.forEach((_, i) => {
+      if (chart.isDatasetVisible(i)) visible++;
+    });
+    const subId = granularity + 'Sub';
+    const el = document.getElementById(subId);
+    if (!el) return;
+    el.textContent = `${chart.data.labels.length} 个${cnName}，${visible}/${total} 个归属可见，平均 ${chart.$avg ?? 0}`;
   }
+
+  // 初始 avg：用后端给的（等价于"全部可见"时的均值）
+  chart.$avg = avg;
+
+  // 保存副标题要用的元数据
+  chart.$meta = { granularity, cnName, subId };
+
+  chartInstances[granularity] = chart;
+  updateSubText(granularity, chart, cnName);
 }
 
-// ---------- 明细 ----------
+/* ============ 重置 ============ */
+function resetStats() {
+  document.getElementById('kwNo').value = '';
+  document.getElementById('kwName').value = '';
+
+  const now = new Date();
+  const ym = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  document.getElementById('startMonth').value = ym;
+  document.getElementById('endMonth').value = ym;
+
+  ['day','week','month'].forEach(g => {
+    if (chartInstances[g]) { chartInstances[g].destroy(); chartInstances[g] = null; }
+  });
+  ['daySub','weekSub','monthSub'].forEach(id => {
+    document.getElementById(id).textContent = '';
+  });
+  ['kwNoDrop','kwNameDrop'].forEach(id => {
+  const d = document.getElementById(id);
+    if (d) { d.style.display = 'none'; d.innerHTML = ''; }
+  });
+}
+
+/* ============ 某天明细 ============ */
 async function showDayDetail(day) {
   if (!day) return;
   const f = currentFilters();
   const q = new URLSearchParams({ date: day, no: f.no, name: f.name });
 
   try {
-    const r = await fetch('/api/stats/day_detail?' + q.toString(),
-                          {headers: {'Accept': 'application/json'}});
+    const r = await fetch('/admin/api/stats/day_detail?' + q.toString(),
+                          { headers: { 'Accept': 'application/json' } });
     if (!r.ok) {
       console.error('HTTP', r.status, (await r.text()).slice(0, 300));
       alert('明细接口返回 ' + r.status);
@@ -439,7 +472,7 @@ function renderDayDetail(j) {
   openModal('dayDetailModal');
 }
 
-// ---------- 自动加载 ----------
+/* ============ 自动加载 ============ */
 window.addEventListener('DOMContentLoaded', () => {
   loadCharts();
 });

@@ -14,8 +14,134 @@
   {% endif %}
 
   {% block head %}{% endblock %}
+  <script>
+    /* ============================================================
+       公共工具函数（全站可用）
+       ============================================================ */
+    
+    /* HTML 转义，防 XSS */
+    function escapeHtml(s) {
+      if (s == null) return '';
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+    
+    /* 通用 lookup 联想输入
+     * @param {HTMLInputElement} input  输入框
+     * @param {HTMLElement}      drop   下拉层容器（.lookup-drop）
+     * @param {Object} opts
+     *   - fillField: 'material_no' | 'name'  选中后填哪个字段（默认 material_no）
+     *   - url:       搜索接口 URL（默认 /admin/api/materials/search）
+     *   - debounce:  防抖毫秒（默认 200）
+     *   - limit:     返回条数（接口已限 20，前端不用传，仅文档用）
+     */
+    function bindLookup(input, drop, opts) {
+      if (!input || !drop) return;
+      opts = opts || {};
+      const fillField = opts.fillField || 'material_no';
+      const url       = opts.url || '/admin/api/materials/search';
+      const debounce  = opts.debounce != null ? opts.debounce : 200;
+    
+      let timer = null;
+      let items = [];
+      let activeIdx = -1;
+    
+      function close() {
+        drop.style.display = 'none';
+        drop.innerHTML = '';
+        items = [];
+        activeIdx = -1;
+      }
+    
+      function render(list) {
+        items = list;
+        activeIdx = -1;
+        if (!list.length) { close(); return; }
+    
+        drop.innerHTML = list.map((it, i) => `
+          <div class="lookup-item" data-idx="${i}">
+            <span class="lk-no">${escapeHtml(it.material_no)}</span>
+            <span class="lk-name">${escapeHtml(it.name || '')}</span>
+          </div>
+        `).join('');
+        drop.style.display = 'block';
+    
+        drop.querySelectorAll('.lookup-item').forEach(el => {
+          el.addEventListener('mousedown', (e) => {
+            e.preventDefault();      // 防 input 先失焦
+            pick(+el.dataset.idx);
+          });
+        });
+      }
+    
+      function pick(idx) {
+        const it = items[idx];
+        if (!it) return;
+        if (fillField === 'material_no') input.value = it.material_no;
+        else input.value = it.name || '';
+        close();
+        // 触发 input 事件，便于外部监听值变化（可选）
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    
+      async function search(kw) {
+        try {
+          const r = await fetch(url + '?kw=' + encodeURIComponent(kw),
+                                { headers: { 'Accept': 'application/json' } });
+          if (!r.ok) return;
+          const j = await r.json();
+          if (j.ok) render(j.data || []);
+        } catch (_) { /* 静默 */ }
+      }
+    
+      input.addEventListener('input', () => {
+        clearTimeout(timer);
+        const kw = input.value.trim();
+        timer = setTimeout(() => search(kw), debounce);
+      });
+    
+      input.addEventListener('focus', () => {
+        if (!input.value.trim()) search('');
+        else if (items.length) drop.style.display = 'block';
+      });
+    
+      input.addEventListener('blur', () => {
+        setTimeout(close, 150);
+      });
+    
+      input.addEventListener('keydown', (e) => {
+        if (drop.style.display !== 'block') return;
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          activeIdx = Math.min(activeIdx + 1, items.length - 1);
+          highlight();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          activeIdx = Math.max(activeIdx - 1, 0);
+          highlight();
+        } else if (e.key === 'Enter') {
+          if (activeIdx >= 0) { e.preventDefault(); pick(activeIdx); }
+        } else if (e.key === 'Escape') {
+          close();
+        }
+      });
+    
+      function highlight() {
+        drop.querySelectorAll('.lookup-item').forEach((el, i) => {
+          el.classList.toggle('active', i === activeIdx);
+        });
+        const cur = drop.querySelector('.lookup-item.active');
+        if (cur) cur.scrollIntoView({ block: 'nearest' });
+      }
+    }
+    </script>
 </head>
 <body class="{% if request.path.startswith('/admin') %}admin-body{% endif %} {% block body_class %} {% endblock %}">
-{% block body %}{% endblock %}
+  {% block body %}{% endblock %}
+  {% block scripts %}{% endblock %}
 </body>
 </html>

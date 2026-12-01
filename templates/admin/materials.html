@@ -30,8 +30,17 @@
     <!-- 2. 查找条件（固定） -->
     <div class="filter-bar">
       <form class="filter" method="get" id="searchForm">
-        <input name="no" placeholder="物料号" value="{{ kw.no }}">
-        <input name="name" placeholder="物料名称" value="{{ kw.name }}">
+        <div class="lookup-wrap">
+          <input name="no" id="mKwNo" placeholder="物料号（输入联想）"
+                 value="{{ kw.no }}" autocomplete="off">
+          <div class="lookup-drop" id="mKwNoDrop"></div>
+        </div>
+        
+        <div class="lookup-wrap">
+          <input name="name" id="mKwName" placeholder="物料名称（输入联想）"
+                 value="{{ kw.name }}" autocomplete="off">
+          <div class="lookup-drop" id="mKwNameDrop"></div>
+        </div>
         <select name="category_0">
           <option value="">一级分类</option>
           <option value="耗材" {% if kw.category_0 == '耗材' %}selected{% endif %}>耗材</option>
@@ -57,7 +66,7 @@
           <button type="button" onclick="openModal('newModal')">+ 新增物料</button>
           <button type="button" onclick="openModal('importModal')">导入</button>
         {% endif %}
-        <a class="btn" href="{{ url_for('admin.materials_export') }}">导出</a>
+        <button type="button" class="btn" id="btnExport">导出</button>
       </form>
     </div>
   
@@ -516,6 +525,14 @@
   <img id="bigImg" src="">
 </div>
 
+<!-- ============ 导出 Loading 遮罩 ============ -->
+<div id="exportMask" class="loading-mask" style="display:none;">
+  <div class="loading-box">
+    <div class="loading-spinner"></div>
+    <div class="loading-text" id="exportMaskText">正在导出，请稍候…</div>
+  </div>
+</div>
+
 <script>
 /* ============ 基础 ============ */
 function openModal(id){ document.getElementById(id).style.display = 'flex'; }
@@ -849,5 +866,104 @@ async function openDetail(no){
 
   openModal('detailModal');
 }
+
+/* ============================================================
+   导出 Excel —— 方案 B：fetch + Blob
+   特点：精确感知下载完成、可提示失败、支持中文文件名、防重复点击
+   ============================================================ */
+   (function bindExport() {
+    const btn    = document.getElementById('btnExport');
+    const mask   = document.getElementById('exportMask');
+    const textEl = document.getElementById('exportMaskText');
+    if (!btn || !mask) return;
+  
+    const EXPORT_URL = "{{ url_for('admin.materials_export') }}";
+    let exporting = false;
+  
+    function showMask(msg) {
+      textEl.textContent = msg || '正在导出，请稍候…';
+      mask.style.display = 'flex';
+    }
+    function hideMask() {
+      mask.style.display = 'none';
+    }
+    function setBusy(busy) {
+      exporting = busy;
+      btn.disabled = busy;
+      btn.textContent = busy ? '导出中…' : '导出';
+    }
+  
+    btn.addEventListener('click', async () => {
+      if (exporting) return;
+      setBusy(true);
+      showMask('正在导出，请稍候…');
+  
+      try {
+        // 1) 请求（带 Accept，便于后端/代理识别）
+        const resp = await fetch(EXPORT_URL, {
+          method: 'GET',
+          headers: {
+            'Accept': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          },
+        });
+  
+        // 2) 非 2xx：读错误文本提示
+        if (!resp.ok) {
+          let txt = '';
+          try { txt = (await resp.text()).slice(0, 300); } catch (_) {}
+          throw new Error(`HTTP ${resp.status}\n${txt}`);
+        }
+  
+        // 3) 解析文件名（支持 filename 与 filename* 两种编码）
+        let filename = 'materials.xlsx';
+        const cd = resp.headers.get('Content-Disposition') || '';
+        // filename*=UTF-8''xxx 优先
+        let m = cd.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i);
+        if (m && m[1]) {
+          try { filename = decodeURIComponent(m[1].trim().replace(/^["']|["']$/g, '')); }
+          catch (_) { filename = m[1].trim().replace(/^["']|["']$/g, ''); }
+        } else {
+          // 退化为 filename=xxx
+          m = cd.match(/filename\s*=\s*["']?([^"';]+)["']?/i);
+          if (m && m[1]) filename = m[1].trim();
+        }
+  
+        // 4) 读 blob（此时文件已全部在内存 → "精确完成"）
+        textEl.textContent = '正在生成文件…';
+        const blob = await resp.blob();
+  
+        // 5) 触发下载
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+  
+        // 6) 延迟释放 URL（部分浏览器立刻 revoke 会导致下载失败）
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+  
+        textEl.textContent = '导出完成';
+        // 短暂显示"完成"再关遮罩
+        setTimeout(hideMask, 400);
+      } catch (err) {
+        console.error('导出失败', err);
+        hideMask();
+        alert('导出失败：\n' + (err.message || err));
+      } finally {
+        setBusy(false);
+      }
+    });
+  })();
+
+  /* 绑定物料管理页两个框 */
+  (function bindMaterialsLookup() {
+    bindLookup(document.getElementById('mKwNo'),   document.getElementById('mKwNoDrop'),
+              { fillField: 'material_no' });
+    bindLookup(document.getElementById('mKwName'), document.getElementById('mKwNameDrop'),
+              { fillField: 'name' });
+  })();
 </script>
 {% endblock %}

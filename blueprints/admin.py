@@ -495,8 +495,8 @@ def materials_export():
     return send_file(
         bio,
         as_attachment=True,
-        download_name="materials.xlsx",
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        download_name=f"materials_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
 
 
@@ -558,6 +558,25 @@ def materials_import():
     log_action("导入物料", detail=f"新增{n_add} 更新{n_upd}")
     return jsonify(ok=True, msg=f"新增 {n_add} 条，更新 {n_upd} 条")
 
+@admin_bp.route("/api/materials/search")
+@login_required("admin")
+@require_perm("materials", "view")
+def materials_search():
+    """通用物料联想搜索，供物料管理/统计等页面复用"""
+    db = get_db()
+    kw = request.args.get("kw", "").strip()
+    if not kw:
+        rows = db.execute(
+            "SELECT material_no, name FROM materials ORDER BY material_no LIMIT 20"
+        ).fetchall()
+    else:
+        rows = db.execute(
+            """SELECT material_no, name FROM materials
+               WHERE material_no LIKE ? OR name LIKE ?
+               ORDER BY material_no LIMIT 20""",
+            (f"%{kw}%", f"%{kw}%"),
+        ).fetchall()
+    return jsonify(ok=True, data=[dict(r) for r in rows])
 
 # ============================================================
 # 物料类别
@@ -1031,9 +1050,8 @@ def logs():
         kw={"u": kw_u},
     )
 
-
 # ============================================================
-# 数据统计
+# 数据统计页面
 # ============================================================
 @admin_bp.route("/stats")
 @login_required("admin")
@@ -1041,11 +1059,12 @@ def logs():
 def stats():
     return render_template("admin/stats.html")
 
+
 # ============================================================
 # 数据统计 API
 # ============================================================
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 
 def _parse_month(s):
     """'2025-01' → (year, month) 或 None"""
@@ -1073,22 +1092,38 @@ def _month_range(start_str, end_str):
     return start, end
 
 
-@admin_bp.route("/api/stats/daily_by_belong")
+def _key_week(d: str) -> str:
+    """'2025-01-05' → '2025-W01'（ISO 周）"""
+    y, m, day = map(int, d.split("-"))
+    iso = date(y, m, day).isocalendar()
+    return f"{iso[0]}-W{iso[1]:02d}"
+
+
+def _key_month(d: str) -> str:
+    """'2025-01-05' → '2025-01'"""
+    return d[:7]
+
+
+@admin_bp.route("/api/stats/trend")
 @login_required("admin")
 @require_perm("stats", "view")
-def stats_daily_by_belong():
+def stats_trend():
     """
-    折线图数据：按天聚合，按归属分组
+    领用趋势（按日 / 按周 / 按月），按归属分组，每粒度含平均值。
     参数：no, name, start_month, end_month
     返回：
-      labels: ['2025-01-01', '2025-01-02', ...]
-      series: [{ belong: '方一', data: [0, 2, 1, ...] }, ...]
+    {
+      ok: true,
+      day:   {labels:[...], series:[{belong, data:[...]}], avg: 12.3},
+      week:  {labels:[...], series:[...], avg: ...},
+      month: {labels:[...], series:[...], avg: ...}
+    }
     """
     db = get_db()
-    no     = request.args.get("no", "").strip()
-    name   = request.args.get("name", "").strip()
-    start_s= request.args.get("start_month", "").strip()
-    end_s  = request.args.get("end_month", "").strip()
+    no      = request.args.get("no", "").strip()
+    name    = request.args.get("name", "").strip()
+    start_s = request.args.get("start_month", "").strip()
+    end_s   = request.args.get("end_month", "").strip()
 
     start, end = _month_range(start_s, end_s)
     if not start or not end:
@@ -1096,22 +1131,19 @@ def stats_daily_by_belong():
     if start > end:
         return jsonify(ok=False, msg="开始月份不能晚于结束月份")
 
-    where = ["r.in_or_out = 'out'",
-             "date(r.created_at) BETWEEN ? AND ?"]
+    where = ["r.in_or_out = 'out'", "date(r.created_at) BETWEEN ? AND ?"]
     params = [start.isoformat(), end.isoformat()]
-
     if no:
         where.append("r.material_no LIKE ?")
         params.append(f"%{no}%")
     if name:
         where.append("m.name LIKE ?")
         params.append(f"%{name}%")
-
     where_sql = "WHERE " + " AND ".join(where)
 
     rows = db.execute(
         f"""SELECT date(r.created_at) AS d,
-                   COALESCE(r.belong, '其他') AS belong, r.remark,
+                   COALESCE(r.belong, '其他') AS belong,
                    SUM(r.quantity) AS qty
             FROM in_out_bound_records r
             LEFT JOIN materials m ON m.material_no = r.material_no
@@ -1121,69 +1153,146 @@ def stats_daily_by_belong():
         params,
     ).fetchall()
 
-    # 生成完整日期序列
-    from datetime import timedelta
+    def build(granularity_key_fn, fill_keys):
+        # 1) 聚合：key -> {belong: qty}
+        agg = {}
+        for r in rows:
+            k = granularity_key_fn(r["d"])
+            agg.setdefault(k, {})
+            agg[k][r["belong"]] = agg[k].get(r["belong"], 0) + int(r["qty"])
+
+        labels = fill_keys
+        belongs = sorted({r["belong"] for r in rows})
+
+        series = []
+        for b in belongs:
+            data = [int(agg.get(k, {}).get(b, 0)) for k in labels]
+            series.append({"belong": b, "data": data})
+
+        all_vals = [v for s in series for v in s["data"]]
+        avg = round(sum(all_vals) / len(all_vals), 2) if all_vals else 0
+
+        return {"labels": labels, "series": series, "avg": avg}
+
+    # 日：补全区间内每一天
     days = []
     cur = start
     while cur <= end:
         days.append(cur.isoformat())
         cur += timedelta(days=1)
 
-    # 收集所有出现过的归属
-    belongs = sorted({r["belong"] for r in rows})
+    # 周：补全区间内每一 ISO 周
+    weeks = []
+    cur = start
+    while cur <= end:
+        wk = _key_week(cur.isoformat())
+        if not weeks or weeks[-1] != wk:
+            weeks.append(wk)
+        cur += timedelta(days=1)
 
-    # 构造每个归属的序列
-    series = []
-    for b in belongs:
-        # 该归属每天的 qty
-        by_day = {r["d"]: r["qty"] for r in rows if r["belong"] == b}
-        data = [int(by_day.get(d, 0)) for d in days]
-        series.append({"belong": b, "data": data})
+    # 月：补全区间内每一月
+    months = []
+    cur = start
+    while cur <= end:
+        mo = cur.strftime("%Y-%m")
+        if not months or months[-1] != mo:
+            months.append(mo)
+        if cur.month == 12:
+            cur = cur.replace(year=cur.year + 1, month=1, day=1)
+        else:
+            cur = cur.replace(month=cur.month + 1, day=1)
 
-    return jsonify(ok=True, labels=days, series=series)
+    return jsonify(
+        ok=True,
+        day=build(lambda d: d, days),
+        week=build(_key_week, weeks),
+        month=build(_key_month, months),
+    )
 
 
-@admin_bp.route("/api/stats/pie_by_belong")
+@admin_bp.route("/api/stats/day_detail")
 @login_required("admin")
 @require_perm("stats", "view")
-def stats_pie_by_belong():
+def stats_day_detail():
     """
-    饼图数据：某物料在时间段内各归属的领用次数
-    参数：no（必填）, start_month, end_month
+    某天领用明细，按归属分组。
+    参数：date（YYYY-MM-DD，必填）, no, name
+    返回：
+    {
+      ok: true,
+      date: '2025-01-05',
+      total_rows: 12, total_qty: 30,
+      groups: [
+        {belong, rows_count, qty_sum, items: [
+          {material_no, material_name, quantity, operator, remark, created_at}
+        ]}
+      ]
+    }
     """
     db = get_db()
-    no     = request.args.get("no", "").strip()
-    start_s= request.args.get("start_month", "").strip()
-    end_s  = request.args.get("end_month", "").strip()
+    day = request.args.get("date", "").strip()
+    if not day:
+        return jsonify(ok=False, msg="缺少日期参数")
 
-    if not no:
-        return jsonify(ok=False, msg="请指定物料号")
-    start, end = _month_range(start_s, end_s)
-    if not start or not end:
-        return jsonify(ok=False, msg="请选择开始月份和结束月份")
+    no   = request.args.get("no", "").strip()
+    name = request.args.get("name", "").strip()
+
+    where = ["r.in_or_out = 'out'", "date(r.created_at) = ?"]
+    params = [day]
+    if no:
+        where.append("r.material_no LIKE ?")
+        params.append(f"%{no}%")
+    if name:
+        where.append("m.name LIKE ?")
+        params.append(f"%{name}%")
+    where_sql = "WHERE " + " AND ".join(where)
 
     rows = db.execute(
-        """SELECT COALESCE(belong, '其他') AS belong,
-                  COUNT(*) AS cnt
-           FROM in_out_bound_records
-           WHERE material_no = ?
-             AND in_or_out = 'out'
-             AND date(created_at) BETWEEN ? AND ?
-           GROUP BY belong
-           ORDER BY cnt DESC""",
-        (no, start.isoformat(), end.isoformat()),
+        f"""SELECT r.material_no, m.name AS material_name,
+                   r.quantity, r.operator, r.belong, r.remark, r.created_at
+            FROM in_out_bound_records r
+            LEFT JOIN materials m ON m.material_no = r.material_no
+            {where_sql}
+            ORDER BY r.belong, r.id""",
+        params,
     ).fetchall()
 
-    labels = [r["belong"] for r in rows]
-    values = [int(r["cnt"]) for r in rows]
-    return jsonify(ok=True, labels=labels, values=values)
+    # 按归属分组
+    groups_map = {}
+    total_rows = 0
+    total_qty = 0
+    for r in rows:
+        b = r["belong"] or "其他"
+        g = groups_map.setdefault(b, {
+            "belong": b, "rows_count": 0, "qty_sum": 0, "items": []
+        })
+        g["rows_count"] += 1
+        g["qty_sum"] += int(r["quantity"] or 0)
+        g["items"].append({
+            "material_no": r["material_no"],
+            "material_name": r["material_name"],
+            "quantity": r["quantity"],
+            "operator": r["operator"],
+            "remark": r["remark"],
+            "created_at": r["created_at"],
+        })
+        total_rows += 1
+        total_qty += int(r["quantity"] or 0)
 
+    groups = sorted(groups_map.values(), key=lambda x: (-x["qty_sum"], x["belong"]))
+    return jsonify(
+        ok=True,
+        date=day,
+        total_rows=total_rows,
+        total_qty=total_qty,
+        groups=groups,
+    )
 
 @admin_bp.route("/api/stats/materials_search")
 @login_required("admin")
 @require_perm("stats", "view")
 def stats_materials_search():
-    """供饼图选物料用：按关键字搜物料号/名称，返回前 20 条"""
+    """联想输入：按关键字搜物料号/名称，返回前 20 条"""
     db = get_db()
     kw = request.args.get("kw", "").strip()
     if not kw:
