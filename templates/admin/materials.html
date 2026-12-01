@@ -538,6 +538,14 @@
 function openModal(id){ document.getElementById(id).style.display = 'flex'; }
 function closeModal(id){ document.getElementById(id).style.display = 'none'; }
 
+/* ============ 表格滚动位置：保存/恢复 ============ */
+function saveScrollPos() {
+  const scroller = document.querySelector('.table-scroll');
+  if (scroller) {
+    sessionStorage.setItem('materials_scrollTop', scroller.scrollTop);
+  }
+}
+
 function resetSearch(){
   location.href = location.pathname + '?page=1';
 }
@@ -634,17 +642,9 @@ function hideBig(){
 /* ============ 新增/编辑：提交 ============ */
 async function submitJson(e, form){
   e.preventDefault();
-
-  // 保存前记录表格滚动位置（编辑/新增都走这里）
-  const scroller = document.querySelector('.table-scroll');
-  if (scroller) {
-    sessionStorage.setItem('materials_scrollTop', scroller.scrollTop);
-  }
-
   const r = await fetch(form.action, {method:'POST', body:new FormData(form)});
   const j = await r.json();
-  if (j.ok) location.reload();
-  else alert(j.msg || '失败');
+  if (j.ok) { saveScrollPos(); location.reload(); } else { alert(j.msg || '失败'); }
   return false;
 }
 
@@ -662,6 +662,7 @@ async function submitImport(e, form){
 async function delMaterial(no){
   if (!confirm('确认删除 ' + no + ' ？')) return;
   await fetch('/admin/materials/' + no + '/delete', {method:'POST'});
+  saveScrollPos();
   location.reload();
 }
 
@@ -687,7 +688,7 @@ document.getElementById('inboundForm').addEventListener('submit', async (e) => {
       method: 'POST', body: new FormData(form)
     });
     const j = await r.json();
-    if (j.ok) { alert(j.msg || '入库成功'); location.reload(); }
+    if (j.ok) { saveScrollPos(); alert(j.msg || '入库成功'); location.reload(); }
     else { alert(j.msg || '失败'); btn.disabled = false; }
   } catch (err) {
     alert('网络错误：' + err.message);
@@ -726,7 +727,7 @@ document.getElementById('outboundForm').addEventListener('submit', async (e) => 
       method: 'POST', body: new FormData(form)
     });
     const j = await r.json();
-    if (j.ok) { alert(j.msg || '出库成功'); location.reload(); }
+    if (j.ok) { saveScrollPos(); alert(j.msg || '出库成功'); location.reload(); }
     else { alert(j.msg || '失败'); btn.disabled = false; }
   } catch (err) {
     alert('网络错误：' + err.message);
@@ -763,7 +764,7 @@ document.getElementById('stocktakeForm').addEventListener('submit', async (e) =>
       method: 'POST', body: new FormData(form)
     });
     const j = await r.json();
-    if (j.ok) { alert(j.msg || '盘点成功'); location.reload(); }
+    if (j.ok) { saveScrollPos(); alert(j.msg || '盘点成功'); location.reload(); }
     else { alert(j.msg || '失败'); btn.disabled = false; }
   } catch (err) {
     alert('网络错误：' + err.message);
