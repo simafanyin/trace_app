@@ -10,4 +10,4 @@ class Config:
     UPLOAD_ORIGINAL = os.path.join(UPLOAD_FOLDER, "original")  # 原图
     UPLOAD_THUMB    = os.path.join(UPLOAD_FOLDER, "thumb") # 缩略图
     THUMB_WIDTH     = 120            # 缩略图最大宽度
-    MAX_CONTENT_LENGTH = 5 * 1024 * 1024  # 8MB
+    MAX_CONTENT_LENGTH = 5 * 1024 * 1024  # 5MB
