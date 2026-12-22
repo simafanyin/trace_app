@@ -14,6 +14,12 @@
         <input name="no" placeholder="物料号" value="{{ kw.no }}">
         <input name="name" placeholder="物料名称" value="{{ kw.name }}">
 
+        <select name="type">
+          <option value="">全部类型</option>
+          <option value="in"  {% if kw.type == 'in'  %}selected{% endif %}>入库</option>
+          <option value="out" {% if kw.type == 'out' %}selected{% endif %}>出库</option>
+        </select>
+
         <select name="belong">
           <option value="">全部归属</option>
           {% for b in belongs %}
@@ -71,13 +77,13 @@
       </span>
 
       {% if page > 1 %}
-        <a href="?no={{ kw.no|urlencode }}&name={{ kw.name|urlencode }}&belong={{ kw.belong|urlencode }}&page={{ page-1 }}">上一页</a>
+        <a href="?no={{ kw.no|urlencode }}&name={{ kw.name|urlencode }}&type={{ kw.type|urlencode }}&belong={{ kw.belong|urlencode }}&page={{ page-1 }}">上一页</a>
       {% else %}
         <span class="disabled">上一页</span>
       {% endif %}
 
       {% if page * size < total %}
-        <a href="?no={{ kw.no|urlencode }}&name={{ kw.name|urlencode }}&belong={{ kw.belong|urlencode }}&page={{ page+1 }}">下一页</a>
+        <a href="?no={{ kw.no|urlencode }}&name={{ kw.name|urlencode }}&type={{ kw.type|urlencode }}&belong={{ kw.belong|urlencode }}&page={{ page+1 }}">下一页</a>
       {% else %}
         <span class="disabled">下一页</span>
       {% endif %}

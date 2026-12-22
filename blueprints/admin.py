@@ -853,6 +853,7 @@ def records():
     kw_no     = request.args.get("no", "").strip()
     kw_name   = request.args.get("name", "").strip()
     kw_belong = request.args.get("belong", "").strip()
+    kw_type   = request.args.get("type", "").strip()   # ← 新增：in / out
 
     where, params = [], []
     if kw_no:
@@ -864,6 +865,9 @@ def records():
     if kw_belong:
         where.append("r.belong = ?")
         params.append(kw_belong)
+    if kw_type in ("in", "out"):                       # ← 新增：白名单校验
+        where.append("r.in_or_out = ?")
+        params.append(kw_type)
 
     where_sql = ("WHERE " + " AND ".join(where)) if where else ""
 
