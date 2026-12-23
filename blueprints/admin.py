@@ -109,9 +109,8 @@ def logout():
     session.pop("user", None)
     return redirect(url_for("admin.login"))
 
-
 # ============================================================
-# 物料管理
+# 低值易耗品管理
 # ============================================================
 @admin_bp.route("/materials")
 @login_required("admin")
@@ -123,7 +122,7 @@ def materials():
     kw_cat0 = request.args.get("category_0", "").strip()
     kw_cat = request.args.get("category", "").strip()
     page = int(request.args.get("page", 1))
-    size = 500
+    size = 50
     sort = request.args.get("sort", "material_no")
     order = request.args.get("order", "asc")
     if sort not in ("material_no", "name", "quantity", "updated_at", "category"):
@@ -141,6 +140,10 @@ def materials():
     if kw_cat0:
         where.append("category_0 = ?")
         params.append(kw_cat0)
+    else:
+        # 未指定大类时，只显示 "耗材" 和 "工具"
+        where.append("category_0 IN (?, ?)")
+        params.extend(["耗材", "工具"])
     if kw_cat:
         where.append("category = ?")
         params.append(kw_cat)
@@ -537,7 +540,9 @@ def materials_import():
         if not row or not row[0]:
             continue
         vals = list(row) + [None] * 9
-        no, name, spec, cat0, cat, unit, remark, sku, qty = vals[:9]   # ← 8 列
+        no, name, spec, cat0, cat, unit, remark, sku, qty = vals[:9]   # ← 9 列
+        if not name:
+            continue          # 名称必填，缺则跳过该行
         qty = int(qty or 0)
         exist = db.execute("SELECT 1 FROM materials WHERE material_no=?", (str(no),)).fetchone()
         if exist:
@@ -550,7 +555,7 @@ def materials_import():
         else:
             db.execute(
                 """INSERT INTO materials(material_no,name,spec,category_0, category,unit,remark,sku,quantity)
-                VALUES(?,?,?,?,?,?,?,?)""",
+                VALUES(?,?,?,?,?,?,?,?,?)""",
                 (str(no), name or "", spec or "", cat0 or "", cat or "", unit or "", remark or "", sku or "", qty),
             )
             n_add += 1
@@ -562,7 +567,7 @@ def materials_import():
 @login_required("admin")
 @require_perm("materials", "view")
 def materials_search():
-    """通用物料联想搜索，供物料管理/统计等页面复用"""
+    """通用物料联想搜索，供低值易耗品管理/统计等页面复用"""
     db = get_db()
     kw = request.args.get("kw", "").strip()
     if not kw:
@@ -879,7 +884,8 @@ def records():
     ).fetchone()[0]
 
     rows = db.execute(
-        f"""SELECT r.*, m.name FROM in_out_bound_records r
+        f"""SELECT r.*, m.name, m.unit
+            FROM in_out_bound_records r
             LEFT JOIN materials m ON m.material_no = r.material_no
             {where_sql}
             ORDER BY r.id DESC LIMIT ? OFFSET ?""",
@@ -893,9 +899,77 @@ def records():
         total=total,
         page=page,
         size=size,
-        kw={"no": kw_no, "name": kw_name, "belong": kw_belong},
+        kw={"no": kw_no, "name": kw_name, "belong": kw_belong, "type": kw_type},
     )
 
+@admin_bp.route("/records/export")
+@login_required("admin")
+@require_perm("records", "view")
+def records_export():
+    from openpyxl import Workbook
+
+    db = get_db()
+    kw_no     = request.args.get("no", "").strip()
+    kw_name   = request.args.get("name", "").strip()
+    kw_belong = request.args.get("belong", "").strip()
+    kw_type   = request.args.get("type", "").strip()
+
+    where, params = [], []
+    if kw_no:
+        where.append("r.material_no LIKE ?"); params.append(f"%{kw_no}%")
+    if kw_name:
+        where.append("m.name LIKE ?");       params.append(f"%{kw_name}%")
+    if kw_belong:
+        where.append("r.belong = ?");        params.append(kw_belong)
+    if kw_type in ("in", "out"):
+        where.append("r.in_or_out = ?");     params.append(kw_type)
+    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+
+    rows = db.execute(
+        f"""SELECT r.*, m.name, m.unit
+            FROM in_out_bound_records r
+            LEFT JOIN materials m ON m.material_no = r.material_no
+            {where_sql}
+            ORDER BY r.id DESC""",
+        params,
+    ).fetchall()
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "出入库记录"
+    ws.append(["时间", "类型", "物料号", "物料名称", "数量", "单位",
+               "操作员", "归属", "备注"])
+
+    widths = {"A": 20, "B": 8, "C": 16, "D": 20, "E": 10,
+              "F": 8, "G": 12, "H": 12, "I": 24}
+    for col, w in widths.items():
+        ws.column_dimensions[col].width = w
+
+    for r in rows:
+        ws.append([
+            r["created_at"],
+            "入库" if r["in_or_out"] == "in" else "出库",
+            r["material_no"],
+            r["name"] or "",
+            r["quantity"],
+            r["unit"] or "",
+            r["operator"] or "",
+            r["belong"] or "",
+            r["remark"] or "",
+        ])
+
+    ws.freeze_panes = "A2"
+
+    bio = BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+    log_action("导出出入库记录", detail=f"{len(rows)} 条")
+    return send_file(
+        bio,
+        as_attachment=True,
+        download_name=f"records_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
 
 # ============================================================
 # 二维码

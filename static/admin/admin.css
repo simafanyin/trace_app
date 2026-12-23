@@ -230,7 +230,7 @@ body.admin-body .table-scroll .qr-empty{
 .btn-reset:hover{ background: #4b5563; }
 
 /* ============================================================
-   物料管理页面：只滚列表 + 表头固定
+   低值易耗品管理页面：只滚列表 + 表头固定
    前提：<body class="admin-body ...">
          <main class="main"> 内含
            .main-header + .filter-bar + .table-scroll + .pager
