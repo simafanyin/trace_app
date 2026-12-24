@@ -5,6 +5,9 @@ from blueprints.admin import admin_bp
 from blueprints.mobile import mobile_bp
 from blueprints.api import api_bp
 
+from werkzeug.exceptions import RequestEntityTooLarge
+from flask import jsonify
+
 
 def create_app():
     app = Flask(__name__)
@@ -23,12 +26,15 @@ def create_app():
     app.register_blueprint(mobile_bp, url_prefix="/m")
     app.register_blueprint(api_bp, url_prefix="/api")
     
+    # 413 友好返回：上传文件超过 MAX_CONTENT_LENGTH 时返回 JSON
+    @app.errorhandler(RequestEntityTooLarge)
+    def handle_request_entity_too_large(e):
+        return jsonify(ok=False, msg="文件过大，请压缩后重试"), 413
 
     @app.route("/")
     def index():
         return redirect(url_for("admin.login"))
     return app
-
 
 if __name__ == "__main__":
     create_app().run(host="0.0.0.0", port=Config.PORT, debug=False)

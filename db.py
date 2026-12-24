@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS materials (
     material_no TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     spec TEXT,
-    category_0 TEXT,       -- P：产品， T：工具
+    category_0 TEXT,       -- 耗材 / 工具 / WIP
     category TEXT,         -- 子项分类
     unit TEXT,
     remark TEXT,
@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS permissions (
     module TEXT NOT NULL,
     can_view INTEGER DEFAULT 0,
     can_edit INTEGER DEFAULT 0,
+    can_delete INTEGER DEFAULT 0,
     UNIQUE(user_id, module),
     FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
@@ -106,6 +107,12 @@ def init_db(app):
     conn = sqlite3.connect(Config.DB_PATH)
     conn.executescript(SCHEMA)
     conn.commit()
+
+    # ===== 兼容迁移：permissions 表补 can_delete 列 =====
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(permissions)").fetchall()]
+    if "can_delete" not in cols:
+        conn.execute("ALTER TABLE permissions ADD COLUMN can_delete INTEGER DEFAULT 0")
+        conn.commit()
 
     cur = conn.cursor()
     cur.execute("SELECT COUNT(*) FROM users")

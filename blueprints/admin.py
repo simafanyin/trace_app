@@ -165,6 +165,7 @@ def materials():
     materials = [dict(r) for r in rows]
     types = [dict(t) for t in types_rows]
 
+    max_upload_mb = int(Config.MAX_CONTENT_LENGTH / (1024 * 1024)) if Config.MAX_CONTENT_LENGTH else 5
     return render_template(
         "admin/materials.html",
         materials=materials,
@@ -176,6 +177,7 @@ def materials():
         kw={"no": kw_no, "name": kw_name, "category_0": kw_cat0, "category": kw_cat},
         sort=sort,
         order=order,
+        max_upload_mb=max_upload_mb,   # ← 新增
     )
 
 @admin_bp.route("/materials/<no>/detail")
@@ -435,13 +437,42 @@ def materials_export():
     from io import BytesIO as _BIO
 
     db = get_db()
-    rows = db.execute("SELECT * FROM materials ORDER BY material_no").fetchall()
+    # ===== 读取查找条件（与 /materials 保持一致） =====
+    kw_no     = request.args.get("no", "").strip()
+    kw_name   = request.args.get("name", "").strip()
+    kw_cat0   = request.args.get("category_0", "").strip()
+    kw_cat    = request.args.get("category", "").strip()
+
+    where, params = [], []
+    if kw_no:
+        where.append("material_no LIKE ?")
+        params.append(f"%{kw_no}%")
+    if kw_name:
+        where.append("name LIKE ?")
+        params.append(f"%{kw_name}%")
+    if kw_cat0:
+        where.append("category_0 = ?")
+        params.append(kw_cat0)
+    else:
+        # 与列表页一致：未指定大类时只导出 "耗材" 和 "工具"
+        where.append("category_0 IN (?, ?)")
+        params.extend(["耗材", "工具"])
+    if kw_cat:
+        where.append("category = ?")
+        params.append(kw_cat)
+
+    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+
+    rows = db.execute(
+        f"SELECT * FROM materials {where_sql} ORDER BY material_no",
+        params,
+    ).fetchall()
 
     wb = Workbook()
     ws = wb.active
     ws.title = "物料"
 
-    headers = ["物料号", "物料名称", "规格型号", "大类名称", "分类名称", "单位", "备注", "SKU", "库存", "图片"]
+    headers = ["物料号", "物料名称", "规格型号", "一级分类", "二级分类", "单位", "备注", "SKU", "库存", "图片"]
     ws.append(headers)
 
     col_widths = {"A": 16, "B": 20, "C": 16, "D": 16, "E": 12,
@@ -494,7 +525,7 @@ def materials_export():
     bio = BytesIO()
     wb.save(bio)
     bio.seek(0)
-    log_action("导出 Excel")
+    log_action("导出 Excel", detail=f"条件: no={kw_no}, name={kw_name}, cat0={kw_cat0}, cat={kw_cat}, 共{len(rows)}条")
     return send_file(
         bio,
         as_attachment=True,
@@ -511,7 +542,7 @@ def materials_template():
     wb = Workbook()
     ws = wb.active
     ws.title = "模板"
-    ws.append(["物料号", "物料名称", "规格型号", "大类名称", "分类名称", "单位", "备注", "SKU", "库存"])
+    ws.append(["物料号", "物料名称", "规格型号", "一级分类", "二级分类", "单位", "备注", "SKU", "库存"])
     ws.append(["M001", "示例螺丝", "M4*10", "工具", "胶水", "个", "", "SKU-001", 0])
     bio = BytesIO()
     wb.save(bio)
@@ -727,7 +758,7 @@ def user_new():
         db.commit()
 
         from utils import PERM_MODULES, save_user_perms
-        default = {m: {"view": True, "edit": False} for m in PERM_MODULES}
+        default = {m: {"view": True, "edit": False, "delete": False} for m in PERM_MODULES}
         save_user_perms(uid, default)
 
         log_action("新增用户", f["user_name"])
@@ -805,12 +836,19 @@ def user_perms_get(uid):
         return jsonify(ok=False, msg="用户不存在")
 
     perms = get_user_perms(uid)
+    modules = [
+        {
+            "key": k,
+            "name": PERM_MODULE_NAMES.get(k, k),
+            "actions": sorted(list(v)),
+        }
+        for k, v in PERM_MODULES.items()
+    ]
     return jsonify(
         ok=True,
         user={"id": uid, "user_name": row["user_name"], "display_name": row["display_name"]},
         perms=perms,
-        modules=[{"key": k, "name": PERM_MODULE_NAMES[k], "actions": sorted(list(v))}
-                 for k, v in PERM_MODULES.items()],
+        modules=modules,
     )
 
 
@@ -833,11 +871,14 @@ def user_perms_save(uid):
     perms = data.get("perms", {})
     # 规整结构
     clean = {}
-    for module in PERM_MODULES:
+    for module, actions in PERM_MODULES.items():
         p = perms.get(module, {}) or {}
         clean[module] = {
             "view": bool(p.get("view")),
             "edit": bool(p.get("edit")),
+            "view":   bool(p.get("view"))   if "view"   in actions else False,
+            "edit":   bool(p.get("edit"))   if "edit"   in actions else False,
+            "delete": bool(p.get("delete")) if "delete" in actions else False,
         }
     save_user_perms(uid, clean)
     log_action("修改用户权限", row["user_name"], str(clean))

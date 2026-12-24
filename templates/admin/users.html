@@ -47,14 +47,14 @@
                     <button onclick="delUser({{ u.id }})">删除</button>
                   {% endif %}
                 {% endif %}
-            
+
               {# ---------- 非系统管理员：只能改自己密码 ---------- #}
               {% else %}
                 {% if u.id == session.user.id and has_perm('users', 'edit') %}
                   <button onclick="changePwd({{ u.id }})">修改我的密码</button>
                 {% endif %}
               {% endif %}
-            
+
             </td>
           </tr>
           {% endfor %}
@@ -98,7 +98,12 @@
     <div id="permHint" class="perm-hint"></div>
     <table class="perm-table">
       <thead>
-        <tr><th style="width:60%;">模块</th><th style="width:20%;">查看</th><th style="width:20%;">编辑</th></tr>
+        <tr>
+          <th style="width:40%;">模块</th>
+          <th style="width:20%;">查看</th>
+          <th style="width:20%;">编辑</th>
+          <th style="width:20%;">删除</th>
+        </tr>
       </thead>
       <tbody id="permRows"></tbody>
     </table>
@@ -139,17 +144,8 @@ async function delUser(id){
 }
 
 {% if is_super_admin %}
-// ---------- 权限弹框（仅 admin 使用） ----------
+// ---------- 权限弹框（仅 admin 使用，模块由后端 modules 动态返回） ----------
 let currentPermUid = null;
-const PERM_MODULES = {
-  materials: {name:'物料管理', actions:['view','edit']},
-  types:     {name:'物料类别', actions:['view','edit']},
-  users:     {name:'人员管理', actions:['view','edit']},
-  qrcodes:   {name:'二维码打印', actions:['view']},
-  records:   {name:'出入库记录', actions:['view']},
-  logs:      {name:'操作日志', actions:['view']},
-  stats:     {name:'数据统计', actions:['view']},
-};
 
 async function openPerm(uid, userName, displayName){
   currentPermUid = uid;
@@ -170,53 +166,74 @@ async function openPerm(uid, userName, displayName){
   const j = await r.json();
   if (!j.ok) { alert(j.msg || '读取权限失败'); return; }
 
-  const perms = j.perms || {};
+  const perms   = j.perms   || {};
+  const modules = j.modules || [];   // [{key, name, actions:[...]}]
   rows.innerHTML = '';
 
-  for (const [key, meta] of Object.entries(PERM_MODULES)) {
-    const p = perms[key] || {view:false, edit:false};
+  // 每个模块对应的复选框元素，便于联动
+  const cbMap = {};   // key -> {view, edit, delete}
+
+  for (const m of modules) {
+    const p = perms[m.key] || {};
     const tr = document.createElement('tr');
 
     const tdName = document.createElement('td');
-    tdName.textContent = meta.name;
+    tdName.textContent = m.name;
     tr.appendChild(tdName);
 
-    const tdView = document.createElement('td');
-    if (meta.actions.includes('view')) {
+    const mkCell = (act) => {
+      const td = document.createElement('td');
+      if (!m.actions.includes(act)) {
+        td.textContent = '—';
+        return td;
+      }
       const cb = document.createElement('input');
       cb.type = 'checkbox';
-      cb.dataset.module = key;
-      cb.dataset.action = 'view';
-      cb.checked = !!p.view || !!p.edit;
-      cb.addEventListener('change', () => {
-        if (!cb.checked) {
-          const editCb = rows.querySelector(`input[data-module="${key}"][data-action="edit"]`);
-          if (editCb) editCb.checked = false;
-        }
-      });
-      tdView.appendChild(cb);
-    } else { tdView.textContent = '—'; }
+      cb.dataset.module = m.key;
+      cb.dataset.action = act;
+      cb.checked = !!p[act];
+      td.appendChild(cb);
+      return td;
+    };
+
+    const tdView   = mkCell('view');
+    const tdEdit   = mkCell('edit');
+    const tdDelete = mkCell('delete');
     tr.appendChild(tdView);
+    tr.appendChild(tdEdit);
+    tr.appendChild(tdDelete);
+    rows.appendChild(tr);
 
-    const tdEdit = document.createElement('td');
-    if (meta.actions.includes('edit')) {
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.dataset.module = key;
-      cb.dataset.action = 'edit';
-      cb.checked = !!p.edit;
-      cb.addEventListener('change', () => {
-        if (cb.checked) {
-          const viewCb = rows.querySelector(`input[data-module="${key}"][data-action="view"]`);
-          if (viewCb) viewCb.checked = true;
+    cbMap[m.key] = {
+      view:   tdView.querySelector('input'),
+      edit:   tdEdit.querySelector('input'),
+      delete: tdDelete.querySelector('input'),
+    };
+  }
+
+  // 联动：edit 勾选 → view 勾选；view 取消 → edit/delete 取消；
+  //       delete 勾选 → view 勾选
+  Object.entries(cbMap).forEach(([key, cbs]) => {
+    const {view, edit, delete: del} = cbs;
+    if (view) {
+      view.addEventListener('change', () => {
+        if (!view.checked) {
+          if (edit) edit.checked = false;
+          if (del)  del.checked = false;
         }
       });
-      tdEdit.appendChild(cb);
-    } else { tdEdit.textContent = '—'; }
-    tr.appendChild(tdEdit);
-
-    rows.appendChild(tr);
-  }
+    }
+    if (edit) {
+      edit.addEventListener('change', () => {
+        if (edit.checked && view) view.checked = true;
+      });
+    }
+    if (del) {
+      del.addEventListener('change', () => {
+        if (del.checked && view) view.checked = true;
+      });
+    }
+  });
 
   if (userName === 'admin') {
     rows.querySelectorAll('input[type=checkbox]').forEach(cb => cb.disabled = true);
@@ -227,10 +244,18 @@ async function openPerm(uid, userName, displayName){
 
 document.getElementById('permSaveBtn').addEventListener('click', async () => {
   if (!currentPermUid) return;
+
   const perms = {};
-  for (const key of Object.keys(PERM_MODULES)) perms[key] = {view:false, edit:false};
   document.querySelectorAll('#permRows input[type=checkbox]').forEach(cb => {
-    if (cb.checked) perms[cb.dataset.module][cb.dataset.action] = true;
+    const mod = cb.dataset.module;
+    const act = cb.dataset.action;
+    perms[mod] = perms[mod] || {view:false, edit:false, delete:false};
+    perms[mod][act] = cb.checked;
+  });
+
+  // 简单前端兜底：edit 或 delete 勾选则 view 必为 true
+  Object.values(perms).forEach(p => {
+    if (p.edit || p.delete) p.view = true;
   });
 
   const r = await fetch(`/admin/users/${currentPermUid}/perms`, {

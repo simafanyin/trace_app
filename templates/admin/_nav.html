@@ -1,8 +1,8 @@
 <aside class="nav">
-  <h2>低值易耗品</h2>
+  <h2>低值易耗品 + 半成品</h2>
 
   {% if has_perm('materials', 'view') %}
-    <a href="{{ url_for('admin.materials') }}">物料管理</a>
+    <a href="{{ url_for('admin.materials') }}">低值易耗品管理</a>
   {% endif %}
 
   {% if has_perm('types', 'view') %}

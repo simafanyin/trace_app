@@ -11,11 +11,20 @@
     <!-- 查找条件 -->
     <div class="filter-bar">
       <form class="filter" method="get">
-        <input name="no" placeholder="物料号" value="{{ kw.no }}">
-        <input name="name" placeholder="物料名称" value="{{ kw.name }}">
+        <div class="lookup-wrap">
+          <input name="no" id="rKwNo" placeholder="物料号（输入联想）"
+                  value="{{ kw.no }}" autocomplete="off">
+          <div class="lookup-drop" id="rKwNoDrop"></div>
+        </div>
+
+        <div class="lookup-wrap">
+          <input name="name" id="rKwName" placeholder="物料名称（输入联想）"
+                  value="{{ kw.name }}" autocomplete="off">
+          <div class="lookup-drop" id="rKwNameDrop"></div>
+        </div>
 
         <select name="type">
-          <option value="">全部类型</option>
+          <option value="">出入库</option>
           <option value="in"  {% if kw.type == 'in'  %}selected{% endif %}>入库</option>
           <option value="out" {% if kw.type == 'out' %}selected{% endif %}>出库</option>
         </select>
@@ -30,6 +39,7 @@
         <button type="submit">查找</button>
         <button type="button" class="btn-reset"
                 onclick="location.href='{{ url_for('admin.records') }}'">重置</button>
+        <button type="button" class="btn" id="btnExport">导出</button>
       </form>
     </div>
 
@@ -39,10 +49,11 @@
         <thead>
           <tr>
             <th>时间</th>
-            <th>类型</th>
+            <th>出入库</th>
             <th>物料号</th>
             <th>物料名</th>
             <th>数量</th>
+            <th>单位</th>
             <th>操作员</th>
             <th>归属</th>
             <th>备注</th>
@@ -60,6 +71,7 @@
             <td>{{ r.material_no }}</td>
             <td>{{ r.name or '-' }}</td>
             <td>{{ r.quantity }}</td>
+            <td>{{ r.unit or '-' }}</td>
             <td>{{ r.operator }}</td>
             <td>{{ r.belong or '-' }}</td>
             <td>{{ r.remark or '-' }}</td>
@@ -91,4 +103,110 @@
 
   </main>
 </div>
+
+<!-- ============ 导出 Loading 遮罩（复用 admin.css 现有样式） ============ -->
+<div id="exportMask" class="loading-mask" style="display:none;">
+  <div class="loading-box">
+    <div class="loading-spinner"></div>
+    <div class="loading-text" id="exportMaskText">正在导出，请稍候…</div>
+  </div>
+</div>
+
+<script>
+/* ============ 导出 Excel：fetch + Blob，带当前筛选条件 ============ */
+(function bindExportRecords() {
+  const btn    = document.getElementById('btnExport');
+  const mask   = document.getElementById('exportMask');
+  const textEl = document.getElementById('exportMaskText');
+  if (!btn || !mask) return;
+
+  const BASE_URL = "{{ url_for('admin.records_export') }}";
+  let exporting = false;
+
+  function showMask(msg){ textEl.textContent = msg || '正在导出，请稍候…'; mask.style.display = 'flex'; }
+  function hideMask(){ mask.style.display = 'none'; }
+  function setBusy(busy){
+    exporting = busy;
+    btn.disabled = busy;
+    btn.textContent = busy ? '导出中…' : '导出';
+  }
+
+  /* 把当前地址栏的筛选参数原样带给后端（去掉 page） */
+  function buildUrl() {
+    const qs = new URLSearchParams(window.location.search);
+    qs.delete('page');
+    const q = qs.toString();
+    return BASE_URL + (q ? ('?' + q) : '');
+  }
+
+  btn.addEventListener('click', async () => {
+    if (exporting) return;
+    setBusy(true);
+    showMask('正在导出，请稍候…');
+
+    try {
+      const resp = await fetch(buildUrl(), {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        },
+      });
+
+      if (!resp.ok) {
+        let txt = '';
+        try { txt = (await resp.text()).slice(0, 300); } catch (_) {}
+        throw new Error(`HTTP ${resp.status}\n${txt}`);
+      }
+
+      /* 解析文件名：filename* 优先，退化 filename */
+      let filename = 'records.xlsx';
+      const cd = resp.headers.get('Content-Disposition') || '';
+      let m = cd.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i);
+      if (m && m[1]) {
+        try { filename = decodeURIComponent(m[1].trim().replace(/^["']|["']$/g, '')); }
+        catch (_) { filename = m[1].trim().replace(/^["']|["']$/g, ''); }
+      } else {
+        m = cd.match(/filename\s*=\s*["']?([^"';]+)["']?/i);
+        if (m && m[1]) filename = m[1].trim();
+      }
+
+      /* 读到完整 blob 才算"完成" */
+      textEl.textContent = '正在生成文件…';
+      const blob = await resp.blob();
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+
+      /* 延迟 revoke，防止部分浏览器立即释放导致下载失败 */
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+      textEl.textContent = '导出完成';
+      setTimeout(hideMask, 400);
+    } catch (err) {
+      console.error('导出失败', err);
+      hideMask();
+      alert('导出失败：\n' + (err.message || err));
+    } finally {
+      setBusy(false);
+    }
+  });
+})();
+
+/* ... 导出脚本 bindExportRecords() 保持原样 ... */
+
+/* 绑定物料号 / 名称 联想 */
+(function bindRecordsLookup() {
+  bindLookup(document.getElementById('rKwNo'),   document.getElementById('rKwNoDrop'),
+            { fillField: 'material_no' });
+  bindLookup(document.getElementById('rKwName'), document.getElementById('rKwNameDrop'),
+            { fillField: 'name' });
+})();
+</script>
+
 {% endblock %}
