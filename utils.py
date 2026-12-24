@@ -184,10 +184,12 @@ def require_perm(module: str, action: str = "view"):
         @wraps(fn)
         def wrapper(*args, **kwargs):
             if not has_perm(module, action):
+                # AJAX 请求 → JSON
                 if request.path.startswith("/api/") or \
                    request.headers.get("X-Requested-With") == "XMLHttpRequest" or \
                    request.is_json:
                     return jsonify(ok=False, msg="无权限"), 403
+                # 页面请求 → 提示页
                 return render_template("admin/403.html"), 403
             return fn(*args, **kwargs)
         return wrapper
