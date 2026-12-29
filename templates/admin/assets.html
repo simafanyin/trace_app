@@ -1,0 +1,427 @@
+{% extends "base.html" %}
+
+{% macro build_url(no=kw.no, name=kw.name, area=kw.area, status=kw.status,
+                   department=kw.department, keeper=kw.keeper,
+                   sort=sort, order=order, page=1) -%}
+  ?no={{ no|urlencode }}&name={{ name|urlencode }}&area={{ area|urlencode }}
+  &status={{ status|urlencode }}&department={{ department|urlencode }}&keeper={{ keeper|urlencode }}
+  &sort={{ sort|urlencode }}&order={{ order|urlencode }}&page={{ page }}
+{%- endmacro %}
+
+{% macro sort_head(field, label) -%}
+  {% set next_order = 'asc' if (sort != field or order == 'desc') else 'desc' %}
+  {% set arrow = '⇅' %}
+  {% if sort == field %}{% set arrow = '▲' if order == 'asc' else '▼' %}{% endif %}
+  <a class="sort-link" href="{{ build_url(sort=field, order=next_order, page=1) }}">
+    {{ label }} <span class="arrow {% if sort==field %}active{% endif %}">{{ arrow }}</span>
+  </a>
+{%- endmacro %}
+
+{% block body %}
+<div class="layout">
+  {% include "admin/_nav.html" %}
+  <main class="main">
+    <div class="main-header"><h1>固定资产管理</h1></div>
+
+    <div class="filter-bar">
+      <form class="filter" method="get" id="searchForm">
+        <input name="no" placeholder="资产编号" value="{{ kw.no }}">
+        <input name="name" placeholder="名称" value="{{ kw.name }}">
+        <input name="area" placeholder="区域" value="{{ kw.area }}">
+        <select name="status">
+          <option value="">使用状态</option>
+          {% for s in status_options %}
+            <option value="{{ s }}" {% if kw.status == s %}selected{% endif %}>{{ s }}</option>
+          {% endfor %}
+        </select>
+        <input name="department" placeholder="部门" value="{{ kw.department }}">
+        <input name="keeper" placeholder="保管人" value="{{ kw.keeper }}">
+        <input type="hidden" name="sort" value="{{ sort }}">
+        <input type="hidden" name="order" value="{{ order }}">
+        <button type="submit">查找</button>
+        <button type="button" class="btn-reset" onclick="resetSearch()">重置</button>
+        {% if has_perm('assets', 'edit') %}
+          <button type="button" onclick="openModal('newModal')">+ 新增资产</button>
+          <button type="button" onclick="openModal('importModal')">导入</button>
+        {% endif %}
+        <button type="button" class="btn" id="btnExport">导出</button>
+      </form>
+    </div>
+
+    <div class="table-scroll">
+      <table class="table">
+        <thead>
+          <tr>
+            <th style="width:56px;">序号</th>
+            <th>图片</th>
+            <th>{{ sort_head('asset_no', '资产编号') }}</th>
+            <th>{{ sort_head('asset_type', '资产类别') }}</th>
+            <th>{{ sort_head('name', '名称') }}</th>
+            <th>规格型号</th>
+            <th>{{ sort_head('status', '使用状态') }}</th>
+            <th>保管人</th>
+            <th>部门</th>
+            <th>区域</th>
+            <th>是否打印</th>
+            <th>{{ sort_head('updated_at', '更新时间') }}</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in assets %}
+          <tr>
+            <td>{{ (page - 1) * size + loop.index }}</td>
+            <td>
+              {% if a.image_thumb or a.image %}
+                <img class="thumb" src="{{ url_for('static', filename=a.image_thumb or a.image) }}"
+                     data-src="{{ url_for('static', filename=a.image or a.image_thumb) }}" alt="{{ a.name }}">
+              {% else %}<span class="no-img">—</span>{% endif %}
+            </td>
+            <td>{{ a.asset_no }}</td>
+            <td>{{ a.asset_type }}</td>
+            <td>{{ a.name }}</td>
+            <td>{{ a.spec }}</td>
+            <td>{{ a.status }}</td>
+            <td>{{ a.keeper }}</td>
+            <td>{{ a.department }}</td>
+            <td>{{ a.area }}</td>
+            <td>{{ '是' if a.need_print else '否' }}</td>
+            <td>{{ a.updated_at }}</td>
+            <td class="op-cell">
+              <button class="btn-detail-asset" data-id="{{ a.id }}">详情</button>
+              {% if has_perm('assets', 'edit') %}
+                <button class="btn-edit-asset" data-asset='{{ a | tojson | e }}'>编辑</button>
+              {% endif %}
+              {% if has_perm('assets', 'delete') %}
+                <button onclick="delAsset({{ a.id }})">删除</button>
+              {% endif %}
+              {% if not has_perm('assets', 'edit') and not has_perm('assets', 'delete') %}
+                <span class="no-img">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="pager">
+      <span class="total-info">共 <b>{{ total }}</b> 条记录</span>
+      <span class="page-info">第 {{ page }} 页 / 共 {{ ((total - 1) // size) + 1 if total > 0 else 1 }} 页</span>
+      {% if page > 1 %}<a href="{{ build_url(page=page-1) }}">上一页</a>{% else %}<span class="disabled">上一页</span>{% endif %}
+      {% if page * size < total %}<a href="{{ build_url(page=page+1) }}">下一页</a>{% else %}<span class="disabled">下一页</span>{% endif %}
+    </div>
+  </main>
+</div>
+
+<!-- 新增 -->
+<div id="newModal" class="modal">
+  <form class="modal-box modal-box-wide edit-modal" method="post"
+        action="{{ url_for('admin.asset_new') }}" enctype="multipart/form-data"
+        onsubmit="return submitJson(event,this)">
+    <div class="edit-header"><h3>新增固定资产</h3>
+      <button type="button" class="edit-close" onclick="closeModal('newModal')">✕</button></div>
+    <div class="edit-body">
+      <div class="detail-image-panel">
+        <div class="detail-image-wrap"><img id="newPreview" class="preview" style="display:none;"></div>
+        <label class="file-label">
+          <input type="file" name="image" accept="image/*" onchange="preview(this,'newPreview')" hidden>
+          <span class="file-btn">选择图片</span>
+        </label>
+      </div>
+      <div class="detail-fields">
+        <div class="detail-section">
+          <div class="detail-section-title">基本信息</div>
+          <div class="edit-field"><label>资产编号*</label><input name="asset_no" required></div>
+          <div class="edit-field"><label>资产类别编号*</label><input name="asset_type" required></div>
+          <div class="edit-field"><label>名称*</label><input name="name" required></div>
+          <div class="edit-field"><label>规格型号</label><input name="spec"></div>
+          <div class="edit-field"><label>使用状态</label>
+            <select name="status">
+              {% for s in status_options %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+            </select></div>
+          <div class="edit-field"><label>资产二维码</label><input name="qr_code" placeholder="可留空"></div>
+        </div>
+        <div class="detail-section">
+          <div class="detail-section-title">保管信息</div>
+          <div class="edit-field"><label>保管人</label><input name="keeper"></div>
+          <div class="edit-field"><label>是否需要打印</label>
+            <input type="checkbox" name="need_print" value="1"></div>
+          <div class="edit-field"><label>部门</label><input name="department"></div>
+          <div class="edit-field"><label>区域</label><input name="area"></div>
+          <div class="edit-field"><label>商品编码</label><input name="product_code"></div>
+        </div>
+        <div class="detail-section">
+          <div class="detail-section-title">备注</div>
+          <textarea name="remark" class="edit-remark"></textarea>
+        </div>
+        </div>
+    </div>
+    <div class="edit-footer">
+      <button type="button" class="btn-secondary" onclick="closeModal('newModal')">取消</button>
+      <button type="submit" class="btn-primary">保存</button>
+    </div>
+  </form>
+</div>
+
+<!-- 编辑 -->
+<div id="editModal" class="modal">
+  <form class="modal-box modal-box-wide edit-modal" method="post" id="editForm"
+        enctype="multipart/form-data" onsubmit="return submitJson(event,this)">
+    <div class="edit-header"><h3>编辑固定资产</h3>
+      <button type="button" class="edit-close" onclick="closeModal('editModal')">✕</button></div>
+    <div class="edit-body">
+      <div class="detail-image-panel">
+        <div class="detail-image-wrap">
+          <img id="editCurrentImg" src="" style="display:none;">
+          <div id="editNoImg" class="no-img-box">暂无图片</div>
+        </div>
+        <label class="file-label">
+          <input type="file" name="image" accept="image/*" onchange="preview(this,'editPreview')" hidden>
+          <span class="file-btn">选择图片</span>
+        </label>
+        <label class="remove-line"><input type="checkbox" name="remove_image" value="1"><span>删除当前图片</span></label>
+        <div class="edit-preview-wrap"><img id="editPreview" class="preview" style="display:none;"></div>
+      </div>
+      <div class="detail-fields">
+        <div class="detail-section">
+          <div class="detail-section-title">基本信息</div>
+          <div class="edit-field"><label>资产编号*</label><input name="asset_no" required></div>
+          <div class="edit-field"><label>资产类别编号*</label><input name="asset_type" required></div>
+          <div class="edit-field"><label>名称*</label><input name="name" required></div>
+          <div class="edit-field"><label>规格型号</label><input name="spec"></div>
+          <div class="edit-field"><label>使用状态</label>
+            <select name="status">
+              {% for s in status_options %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+            </select></div>
+          <div class="edit-field"><label>资产二维码</label><input name="qr_code"></div>
+        </div>
+        <div class="detail-section">
+          <div class="detail-section-title">保管信息</div>
+          <div class="edit-field"><label>保管人</label><input name="keeper"></div>
+          <div class="edit-field"><label>是否需要打印</label><input type="checkbox" name="need_print" value="1"></div>
+          <div class="edit-field"><label>部门</label><input name="department"></div>
+          <div class="edit-field"><label>区域</label><input name="area"></div>
+          <div class="edit-field"><label>商品编码</label><input name="product_code"></div>
+        </div>
+        <div class="detail-section">
+          <div class="detail-section-title">备注</div>
+          <div class="edit-field"><label>备注</label><textarea name="remark" class="edit-remark"></textarea></div>
+          <!-- <div class="edit-field"><label>备注2</label><textarea name="remark2" class="edit-remark"></textarea></div>
+          <div class="edit-field"><label>备注3</label><textarea name="remark3" class="edit-remark"></textarea></div> -->
+        </div>
+      </div>
+    </div>
+    <div class="edit-footer">
+      <button type="button" class="btn-secondary" onclick="closeModal('editModal')">取消</button>
+      <button type="submit" class="btn-primary">保存</button>
+    </div>
+  </form>
+</div>
+
+<!-- 导入 -->
+<div id="importModal" class="modal">
+  <form class="modal-box" method="post" action="{{ url_for('admin.assets_import') }}"
+        enctype="multipart/form-data" onsubmit="return submitImport(event,this)">
+    <h3>导入固定资产</h3>
+    <p><a href="{{ url_for('admin.assets_template') }}">下载导入模板</a></p>
+    <input type="file" name="file" accept=".xlsx" required>
+    <div class="modal-actions">
+      <button type="button" onclick="closeModal('importModal')">取消</button>
+      <button>导入</button>
+    </div>
+  </form>
+</div>
+
+<!-- 详情 -->
+<div id="detailModal" class="modal">
+  <div class="modal-box modal-box-wide detail-modal">
+    <div class="detail-header"><h3>资产详情</h3>
+      <button type="button" class="detail-close" onclick="closeModal('detailModal')">✕</button></div>
+    <div class="detail-body">
+      <div class="detail-image-panel">
+        <div class="detail-image-wrap">
+          <img id="dImage" src="" style="display:none;">
+          <div id="dNoImage" class="no-img-box">暂无图片</div>
+        </div>
+        <div class="detail-image-caption">点击图片可放大</div>
+      </div>
+      <div class="detail-fields">
+        <div class="detail-section">
+          <div class="detail-section-title">基本信息</div>
+          <div class="detail-grid">
+            <div class="detail-row"><span class="label">资产编号</span><b class="value" id="dAssetNo">-</b></div>
+            <div class="detail-row"><span class="label">资产类别</span><b class="value" id="dAssetType">-</b></div>
+            <div class="detail-row"><span class="label">名称</span><b class="value" id="dName">-</b></div>
+            <div class="detail-row"><span class="label">规格型号</span><b class="value" id="dSpec">-</b></div>
+            <div class="detail-row"><span class="label">使用状态</span><b class="value" id="dStatus">-</b></div>
+            <div class="detail-row"><span class="label">资产二维码</span><b class="value" id="dQr">-</b></div>
+          </div>
+        </div>
+        <div class="detail-section">
+          <div class="detail-section-title">保管信息</div>
+          <div class="detail-grid">
+            <div class="detail-row"><span class="label">保管人</span><b class="value" id="dKeeper">-</b></div>
+            <div class="detail-row"><span class="label">是否需要打印</span><b class="value" id="dNeedPrint">-</b></div>
+            <div class="detail-row"><span class="label">部门</span><b class="value" id="dDepartment">-</b></div>
+            <div class="detail-row"><span class="label">区域</span><b class="value" id="dArea">-</b></div>
+            <div class="detail-row"><span class="label">商品编码</span><b class="value" id="dProductCode">-</b></div>
+            <div class="detail-row"><span class="label">更新时间</span><b class="value" id="dUpdatedAt">-</b></div>
+          </div>
+        </div>
+        <div class="detail-section">
+          <div class="detail-section-title">备注</div>
+          <div class="detail-remark-box"><span id="dRemark">无</span></div>
+          <!-- <div class="detail-remark-box"><span id="dRemark2">无</span></div>
+          <div class="detail-remark-box"><span id="dRemark3">无</span></div> -->
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="bigImgLayer" class="big-img-layer" onclick="hideBig()"><img id="bigImg" src=""></div>
+<div id="exportMask" class="loading-mask" style="display:none;">
+  <div class="loading-box"><div class="loading-spinner"></div>
+    <div class="loading-text" id="exportMaskText">正在导出，请稍候…</div></div>
+</div>
+
+<script>
+const API_BASE = '/admin/assets';
+function openModal(id){ document.getElementById(id).style.display='flex'; }
+function closeModal(id){ document.getElementById(id).style.display='none'; }
+function resetSearch(){ location.href = location.pathname + '?page=1'; }
+function saveScrollPos(){ const s=document.querySelector('.table-scroll'); if(s) sessionStorage.setItem('assets_scrollTop', s.scrollTop); }
+document.querySelectorAll('.thumb').forEach(img=>img.addEventListener('click',()=>showBig(img.dataset.src)));
+
+function preview(input, previewId){
+  const p = document.getElementById(previewId);
+  if (input.files && input.files[0]) {
+    const r = new FileReader();
+    r.onload = e => { p.src = e.target.result; p.style.display='block'; };
+    r.readAsDataURL(input.files[0]);
+  } else { p.style.display='none'; p.src=''; }
+}
+function showBig(src){ document.getElementById('bigImg').src=src; document.getElementById('bigImgLayer').style.display='flex'; }
+function hideBig(){ document.getElementById('bigImgLayer').style.display='none'; }
+
+async function submitJson(e, form){
+  e.preventDefault();
+  const fileInput = form.querySelector('input[type="file"][name="image"]');
+  if (fileInput && fileInput.files && fileInput.files[0]) {
+    const maxMB = {{ max_upload_mb or 0 }};
+    if (maxMB > 0 && fileInput.files[0].size > maxMB*1024*1024) { alert(`图片不能超过 ${maxMB}MB`); return false; }
+  }
+  const r = await fetch(form.action, {method:'POST', body:new FormData(form)});
+  const j = await r.json();
+  if (j.ok) { saveScrollPos(); location.reload(); } else alert(j.msg || '失败');
+  return false;
+}
+async function submitImport(e, form){
+  e.preventDefault();
+  const r = await fetch(form.action, {method:'POST', body:new FormData(form)});
+  const j = await r.json();
+  alert(j.msg || '完成');
+  if (j.ok) location.reload();
+  return false;
+}
+async function delAsset(id){
+  if (!confirm('确认删除？')) return;
+  await fetch(API_BASE + '/' + id + '/delete', {method:'POST'});
+  saveScrollPos(); location.reload();
+}
+
+function editAsset(a){
+  const f = document.getElementById('editForm');
+  f.action = API_BASE + '/' + a.id + '/edit';
+  ['asset_no','asset_type','name','spec','status','qr_code','keeper','department','area','product_code','remark','remark2','remark3']
+    .forEach(k => { if (f[k]) f[k].value = a[k] ?? ''; });
+  if (f.need_print) f.need_print.checked = !!a.need_print;
+
+  const cur = document.getElementById('editCurrentImg');
+  const none = document.getElementById('editNoImg');
+  if (a.image) {
+    cur.src = '/static/' + (a.image_thumb || a.image);
+    cur.style.display='block';
+    cur.onclick = () => showBig('/static/' + a.image);
+    none.style.display='none';
+  } else { cur.style.display='none'; none.style.display='block'; }
+
+  f.image.value='';
+  const prev=document.getElementById('editPreview'); prev.style.display='none'; prev.src='';
+  if (f.remove_image) f.remove_image.checked=false;
+  openModal('editModal');
+}
+document.querySelectorAll('.btn-edit-asset').forEach(btn=>{
+  btn.addEventListener('click',()=>editAsset(JSON.parse(btn.dataset.asset)));
+});
+
+async function openDetail(id){
+  const r = await fetch(API_BASE + '/' + id + '/detail');
+  const j = await r.json();
+  if (!j.ok) { alert(j.msg || '读取失败'); return; }
+  const d = j.data;
+  const set = (id, v) => { const el=document.getElementById(id); if(el) el.textContent = (v===null||v===undefined||v==='')?'-':v; };
+  set('dAssetNo', d.asset_no); set('dAssetType', d.asset_type);
+  set('dName', d.name); set('dSpec', d.spec); set('dStatus', d.status);
+  set('dQr', d.qr_code); set('dKeeper', d.keeper);
+  set('dNeedPrint', d.need_print ? '是' : '否');
+  set('dDepartment', d.department); set('dArea', d.area);
+  set('dProductCode', d.product_code); set('dUpdatedAt', d.updated_at);
+  set('dRemark', d.remark || '无');
+  set('dRemark2', d.remark2 || '无'); 
+  set('dRemark3', d.remark3 || '无');
+
+  const img=document.getElementById('dImage'), none=document.getElementById('dNoImage');
+  const thumbUrl=d.image_thumb_url||d.image_url, bigUrl=d.image_url||d.image_thumb_url;
+  if (thumbUrl) { img.src=thumbUrl; img.style.display='block'; img.onclick=()=>showBig(bigUrl); none.style.display='none'; }
+  else { img.style.display='none'; none.style.display='block'; }
+  openModal('detailModal');
+}
+document.querySelectorAll('.btn-detail-asset').forEach(btn=>{
+  btn.addEventListener('click',()=>openDetail(btn.dataset.id));
+});
+
+/* 导出（带筛选） */
+(function bindExport(){
+  const btn=document.getElementById('btnExport'), mask=document.getElementById('exportMask'), textEl=document.getElementById('exportMaskText');
+  if(!btn||!mask) return;
+  const BASE="{{ url_for('admin.assets_export') }}";
+  let busy=false;
+  function show(t){textEl.textContent=t||'正在导出，请稍候…';mask.style.display='flex';}
+  function hide(){mask.style.display='none';}
+  function setBusy(b){busy=b;btn.disabled=b;btn.textContent=b?'导出中…':'导出';}
+  function url(){
+    const f=document.getElementById('searchForm'), q=new URLSearchParams();
+    if(f){ ['no','name','asset_type','status','department','keeper'].forEach(k=>{
+      const el=f.querySelector(`[name="${k}"]`); if(el&&el.value.trim()) q.set(k,el.value.trim());
+    });}
+    const s=q.toString(); return BASE+(s?'?'+s:'');
+  }
+  btn.addEventListener('click', async ()=>{
+    if(busy) return; setBusy(true); show();
+    try{
+      const resp=await fetch(url(),{headers:{'Accept':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}});
+      if(!resp.ok) throw new Error('HTTP '+resp.status);
+      let fn='assets.xlsx';
+      const cd=resp.headers.get('Content-Disposition')||'';
+      let m=cd.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i);
+      if(m&&m[1]){try{fn=decodeURIComponent(m[1].trim().replace(/^["']|["']$/g,''));}catch(_){fn=m[1].trim();}}
+      textEl.textContent='正在生成文件…';
+      const blob=await resp.blob();
+      const u=URL.createObjectURL(blob), a=document.createElement('a');
+      a.href=u; a.download=fn; a.style.display='none'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(u),1500);
+      textEl.textContent='导出完成'; setTimeout(hide,400);
+    }catch(err){ console.error(err); hide(); alert('导出失败：\n'+(err.message||err)); }
+    finally{ setBusy(false); }
+  });
+})();
+
+(function restoreScroll(){
+  const s=document.querySelector('.table-scroll'); if(!s) return;
+  const saved=sessionStorage.getItem('assets_scrollTop');
+  if(saved!==null){ s.scrollTop=parseInt(saved,10)||0; sessionStorage.removeItem('assets_scrollTop'); }
+})();
+</script>
+{% endblock %}

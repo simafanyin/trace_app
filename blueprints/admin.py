@@ -80,6 +80,21 @@ def _delete_image(original_rel: str, thumb_rel: str = None):
             pass
 
 
+def _to_int(v):
+        """安全转 int：None/''/非数字 → 0"""
+        if v is None:
+            return 0
+        if isinstance(v, (int, float)):
+            return int(v)
+        s = str(v).strip().replace(",", "")
+        if not s:
+            return 0
+        try:
+            return int(float(s))
+        except ValueError:
+            return 0
+
+
 # ============================================================
 # 登录 / 登出
 # ============================================================
@@ -165,7 +180,7 @@ def materials():
     materials = [dict(r) for r in rows]
     types = [dict(t) for t in types_rows]
 
-    max_upload_mb = int(Config.MAX_CONTENT_LENGTH / (1024 * 1024)) if Config.MAX_CONTENT_LENGTH else 5
+    max_upload_mb = int(Config.MAX_CONTENT_LENGTH / (1024 * 1024)) if Config.MAX_CONTENT_LENGTH else 0
     return render_template(
         "admin/materials.html",
         materials=materials,
@@ -292,7 +307,7 @@ def material_edit(no):
 
 @admin_bp.route("/materials/<no>/delete", methods=["POST"])
 @login_required("admin")
-@require_perm("materials", "edit")
+@require_perm("materials", "delete")
 def material_delete(no):
     db = get_db()
     row = db.execute(
@@ -574,7 +589,7 @@ def materials_import():
         no, name, spec, cat0, cat, unit, remark, sku, qty = vals[:9]   # ← 9 列
         if not name:
             continue          # 名称必填，缺则跳过该行
-        qty = int(qty or 0)
+        qty = _to_int(qty)
         exist = db.execute("SELECT 1 FROM materials WHERE material_no=?", (str(no),)).fetchone()
         if exist:
             db.execute(
@@ -613,6 +628,857 @@ def materials_search():
             (f"%{kw}%", f"%{kw}%"),
         ).fetchall()
     return jsonify(ok=True, data=[dict(r) for r in rows])
+
+
+# ============================================================
+# 半成品管理（WIP）
+# ============================================================
+WIP_CATEGORY_0 = "WIP"
+
+@admin_bp.route("/wip")
+@login_required("admin")
+@require_perm("wip", "view")
+def wip():
+    db = get_db()
+    kw_no   = request.args.get("no", "").strip()
+    kw_name = request.args.get("name", "").strip()
+    page    = int(request.args.get("page", 1))
+    size    = 300
+    sort    = request.args.get("sort", "material_no")
+    order   = request.args.get("order", "asc")
+    if sort not in ("material_no", "name", "quantity", "updated_at"):
+        sort = "material_no"
+    if order not in ("asc", "desc"):
+        order = "asc"
+
+    where = ["category_0 = ?"]
+    params = [WIP_CATEGORY_0]
+    if kw_no:
+        where.append("material_no LIKE ?")
+        params.append(f"%{kw_no}%")
+    if kw_name:
+        where.append("name LIKE ?")
+        params.append(f"%{kw_name}%")
+    where_sql = "WHERE " + " AND ".join(where)
+
+    total = db.execute(
+        f"SELECT COUNT(*) FROM materials {where_sql}", params
+    ).fetchone()[0]
+
+    rows = db.execute(
+        f"SELECT * FROM materials {where_sql} ORDER BY {sort} {order} LIMIT ? OFFSET ?",
+        params + [size, (page - 1) * size],
+    ).fetchall()
+
+    types_rows = db.execute(
+        "SELECT * FROM materials_type ORDER BY type_no"
+    ).fetchall()
+
+    materials = [dict(r) for r in rows]
+    types = [dict(t) for t in types_rows]
+    max_upload_mb = int(Config.MAX_CONTENT_LENGTH / (1024 * 1024)) if Config.MAX_CONTENT_LENGTH else 0
+
+    return render_template(
+        "admin/wip.html",
+        materials=materials,
+        types=types,
+        belongs=BELONG_OPTIONS,
+        total=total,
+        page=page,
+        size=size,
+        kw={"no": kw_no, "name": kw_name},
+        sort=sort,
+        order=order,
+        wip_category_0=WIP_CATEGORY_0,
+        max_upload_mb=max_upload_mb,
+    )
+
+
+@admin_bp.route("/wip/new", methods=["POST"])
+@login_required("admin")
+@require_perm("wip", "edit")
+def wip_new():
+    f = request.form
+    no = f["material_no"].strip()
+    db = get_db()
+
+    img_file = request.files.get("image")
+    orig_rel, thumb_rel = _save_image(img_file, no)
+    warn_qty_raw = f.get("warn_qty", "").strip()
+    warn_qty = int(warn_qty_raw) if warn_qty_raw else None
+
+    try:
+        db.execute(
+            """INSERT INTO materials(material_no,name,spec,category_0,category,unit,remark,sku,quantity,warn_qty,image,image_thumb,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,datetime('now','localtime'))""",
+            (
+                no,
+                f["name"].strip(),
+                f.get("spec", ""),
+                WIP_CATEGORY_0,                     # 固定 WIP
+                f.get("category", ""),
+                f.get("unit", ""),
+                f.get("remark", ""),
+                f.get("sku", ""),
+                int(f.get("quantity") or 0),
+                warn_qty,
+                orig_rel,
+                thumb_rel,
+            ),
+        )
+        db.commit()
+        log_action("新增半成品", no, "含图片" if orig_rel else "无图片")
+        return jsonify(ok=True)
+    except Exception as e:
+        _delete_image(orig_rel, thumb_rel)
+        return jsonify(ok=False, msg=str(e))
+
+
+@admin_bp.route("/wip/<no>/edit", methods=["POST"])
+@login_required("admin")
+@require_perm("wip", "edit")
+def wip_edit(no):
+    f = request.form
+    db = get_db()
+
+    old = db.execute(
+        "SELECT image, image_thumb FROM materials WHERE material_no=?", (no,)
+    ).fetchone()
+    old_orig  = old["image"] if old else None
+    old_thumb = old["image_thumb"] if old else None
+
+    img_file = request.files.get("image")
+    has_new = img_file and img_file.filename
+    remove_flag = f.get("remove_image") == "1"
+    warn_qty_raw = f.get("warn_qty", "").strip()
+    warn_qty = int(warn_qty_raw) if warn_qty_raw else None
+
+    if has_new:
+        new_orig, new_thumb = _save_image(img_file, no)
+        final_orig, final_thumb = new_orig, new_thumb
+    elif remove_flag:
+        final_orig, final_thumb = None, None
+    else:
+        final_orig, final_thumb = old_orig, old_thumb
+
+    db.execute(
+        """UPDATE materials SET name=?,spec=?,category_0=?,category=?,unit=?,remark=?,sku=?,
+       warn_qty=?, image=?, image_thumb=?, updated_at=datetime('now','localtime')
+       WHERE material_no=?""",
+        (
+            f["name"],
+            f.get("spec", ""),
+            WIP_CATEGORY_0,                     # 固定 WIP，不允许改成耗材/工具
+            f.get("category", ""),
+            f.get("unit", ""),
+            f.get("remark", ""),
+            f.get("sku", ""),
+            warn_qty,
+            final_orig,
+            final_thumb,
+            no,
+        ),
+    )
+    db.commit()
+
+    if old_orig and (old_orig != final_orig or old_thumb != final_thumb):
+        _delete_image(old_orig, old_thumb)
+
+    log_action("编辑半成品", no,
+               "更新图片" if has_new else ("删除图片" if remove_flag else ""))
+    return jsonify(ok=True)
+
+
+@admin_bp.route("/wip/<no>/delete", methods=["POST"])
+@login_required("admin")
+@require_perm("wip", "delete")
+def wip_delete(no):
+    db = get_db()
+    row = db.execute(
+        "SELECT image, image_thumb FROM materials WHERE material_no=?", (no,)
+    ).fetchone()
+    db.execute("DELETE FROM materials WHERE material_no=?", (no,))
+    db.commit()
+
+    if row:
+        _delete_image(row["image"], row["image_thumb"])
+
+    log_action("删除半成品", no)
+    return jsonify(ok=True)
+
+
+@admin_bp.route("/wip/<no>/inbound", methods=["POST"])
+@login_required("admin")
+@require_perm("wip", "edit")
+def wip_inbound(no):
+    f = request.form
+    qty = int(f.get("quantity") or 0)
+    if qty <= 0:
+        return jsonify(ok=False, msg="数量必须大于 0")
+
+    db = get_db()
+    row = db.execute("SELECT * FROM materials WHERE material_no=?", (no,)).fetchone()
+    if not row:
+        return jsonify(ok=False, msg="产品不存在")
+
+    db.execute(
+        """UPDATE materials SET quantity=quantity+?, updated_at=datetime('now','localtime')
+           WHERE material_no=?""",
+        (qty, no),
+    )
+    user = session["user"]
+    db.execute(
+        """INSERT INTO in_out_bound_records(material_no,quantity,in_or_out,operator,remark)
+           VALUES(?,?,?,?,?)""",
+        (no, qty, "in", user["display_name"] or user["username"], f.get("remark", "")),
+    )
+    db.commit()
+    log_action("半成品入库", no, f"+{qty}")
+    return jsonify(ok=True, msg=f"入库成功 +{qty}")
+
+
+@admin_bp.route("/wip/<no>/outbound", methods=["POST"])
+@login_required("admin")
+@require_perm("wip", "edit")
+def wip_outbound(no):
+    f = request.form
+    qty = int(f.get("quantity") or 0)
+    belong = f.get("belong", "").strip()
+
+    if not belong:
+        return jsonify(ok=False, msg="请选择归属")
+    if belong not in BELONG_OPTIONS:
+        return jsonify(ok=False, msg="归属不合法")
+
+    db = get_db()
+    row = db.execute("SELECT * FROM materials WHERE material_no=?", (no,)).fetchone()
+    if not row:
+        return jsonify(ok=False, msg="产品不存在")
+    if qty <= 0 or qty > row["quantity"]:
+        return jsonify(ok=False, msg="数量不合法或库存不足")
+
+    db.execute(
+        """UPDATE materials SET quantity=quantity-?, updated_at=datetime('now','localtime')
+           WHERE material_no=?""",
+        (qty, no),
+    )
+    user = session["user"]
+    db.execute(
+        """INSERT INTO in_out_bound_records(material_no,quantity,in_or_out,operator,belong,remark)
+           VALUES(?,?,?,?,?,?)""",
+        (no, qty, "out", user["display_name"] or user["username"], belong, f.get("remark", "")),
+    )
+    db.commit()
+    log_action("半成品出库", no, f"-{qty} 归属:{belong}")
+    return jsonify(ok=True, msg=f"出库成功 -{qty}")
+
+
+@admin_bp.route("/wip/<no>/stocktake", methods=["POST"])
+@login_required("admin")
+@require_perm("wip", "edit")
+def wip_stocktake(no):
+    f = request.form
+    after = int(f.get("after_qty") or 0)
+    if after < 0:
+        return jsonify(ok=False, msg="盘点数量不能为负")
+
+    db = get_db()
+    row = db.execute("SELECT * FROM materials WHERE material_no=?", (no,)).fetchone()
+    if not row:
+        return jsonify(ok=False, msg="产品不存在")
+
+    before = row["quantity"]
+    db.execute(
+        """UPDATE materials SET quantity=?, updated_at=datetime('now','localtime')
+           WHERE material_no=?""",
+        (after, no),
+    )
+    user = session["user"]
+    db.execute(
+        """INSERT INTO stocktake_records(material_no,before_qty,after_qty,operator,remark)
+           VALUES(?,?,?,?,?)""",
+        (no, before, after, user["display_name"] or user["username"], f.get("remark", "")),
+    )
+    db.commit()
+    log_action("半成品盘点", no, f"{before} → {after}")
+    return jsonify(ok=True, msg=f"盘点成功 {before} → {after}")
+
+
+@admin_bp.route("/wip/<no>/detail")
+@login_required("admin")
+@require_perm("wip", "view")
+def wip_detail(no):
+    db = get_db()
+    row = db.execute("SELECT * FROM materials WHERE material_no=?", (no,)).fetchone()
+    if not row:
+        return jsonify(ok=False, msg="产品不存在")
+    data = dict(row)
+    data["image_url"]       = f"/static/{data['image']}" if data.get("image") else None
+    data["image_thumb_url"] = f"/static/{data['image_thumb'] or data['image']}" if (data.get("image") or data.get("image_thumb")) else None
+    return jsonify(ok=True, data=data)
+
+
+@admin_bp.route("/wip/export")
+@login_required("admin")
+@require_perm("wip", "view")
+def wip_export():
+    from openpyxl import Workbook
+    from openpyxl.drawing.image import Image as XLImage
+    from PIL import Image as PILImage
+    from io import BytesIO as _BIO
+
+    db = get_db()
+    kw_no   = request.args.get("no", "").strip()
+    kw_name = request.args.get("name", "").strip()
+
+    where = ["category_0 = ?"]
+    params = [WIP_CATEGORY_0]
+    if kw_no:
+        where.append("material_no LIKE ?"); params.append(f"%{kw_no}%")
+    if kw_name:
+        where.append("name LIKE ?");       params.append(f"%{kw_name}%")
+    where_sql = "WHERE " + " AND ".join(where)
+
+    rows = db.execute(
+        f"SELECT * FROM materials {where_sql} ORDER BY material_no",
+        params,
+    ).fetchall()
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "半成品"
+
+    ws.append(["产品编号", "产品名称", "规格型号", "库存", "单位", "备注", "图片"])
+    col_widths = {"A": 16, "B": 20, "C": 16, "D": 12, "E": 20, "F": 20, "G": 80}
+    for col, w in col_widths.items():
+        ws.column_dimensions[col].width = w
+
+    DISPLAY_W, DISPLAY_H = 80, 80
+    for idx, r in enumerate(rows, start=2):
+        ws.cell(row=idx, column=1, value=r["material_no"])
+        ws.cell(row=idx, column=2, value=r["name"])
+        ws.cell(row=idx, column=3, value=r["spec"])
+        ws.cell(row=idx, column=4, value=r["quantity"])
+        ws.cell(row=idx, column=5, value=r["unit"])
+        ws.cell(row=idx, column=6, value=r["remark"])
+        ws.row_dimensions[idx].height = 65
+
+        img_rel = r["image"] or r["image_thumb"]
+        if img_rel:
+            img_path = os.path.join(Config.BASE_DIR, "static", img_rel)
+            if os.path.isfile(img_path):
+                try:
+                    pil = PILImage.open(img_path)
+                    if getattr(pil, "is_animated", False):
+                        pil.seek(0)
+                    pil = pil.convert("RGB")
+                    pil.thumbnail((DISPLAY_W * 2, DISPLAY_H * 2), PILImage.LANCZOS)
+                    bio_img = _BIO()
+                    pil.save(bio_img, format="PNG")
+                    bio_img.seek(0)
+                    xl_img = XLImage(bio_img)
+                    xl_img.width  = DISPLAY_W
+                    xl_img.height = DISPLAY_H
+                    ws.add_image(xl_img, f"G{idx}")
+                except Exception as e:
+                    ws.cell(row=idx, column=7, value=f"[图片无法嵌入] {type(e).__name__}")
+            else:
+                ws.cell(row=idx, column=7, value="[文件不存在]")
+        else:
+            ws.cell(row=idx, column=7, value="无")
+
+    ws.freeze_panes = "A2"
+    bio = BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+    log_action("导出半成品 Excel", detail=f"条件: no={kw_no}, name={kw_name}, 共{len(rows)}条")
+    return send_file(
+        bio,
+        as_attachment=True,
+        download_name=f"wip_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+
+@admin_bp.route("/wip/template")
+@login_required("admin")
+@require_perm("wip", "view")
+def wip_template():
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "模板"
+    ws.append(["产品编号", "产品名称", "规格型号", "库存", "单位", "备注"])
+    ws.append(["W001", "示例半成品", "M4*10", 0, "个", "备注"])
+    bio = BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+    return send_file(
+        bio,
+        as_attachment=True,
+        download_name="wip_template.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+        
+@admin_bp.route("/wip/import", methods=["POST"])
+@login_required("admin")
+@require_perm("wip", "edit")
+def wip_import():
+    from openpyxl import load_workbook
+    file = request.files.get("file")
+    if not file or not file.filename.endswith(".xlsx"):
+        return jsonify(ok=False, msg="请上传 .xlsx 文件")
+
+    wb = load_workbook(file)
+    ws = wb.active
+    db = get_db()
+    n_add = n_upd = 0
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if not row or not row[0]:
+            continue
+
+        vals = list(row) + [None] * 6
+        # 模板列：产品编号, 产品名称, 规格型号, 库存, 单位, 备注
+        no, name, spec, qty_raw, unit, remark = vals[:6]
+        if not name:
+            continue
+
+        qty = _to_int(qty_raw)
+
+        exist = db.execute(
+            "SELECT 1 FROM materials WHERE material_no=?", (str(no),)
+        ).fetchone()
+
+        if exist:
+            db.execute(
+                """UPDATE materials SET name=?, spec=?, category_0=?, category=?, unit=?,
+                       remark=?, sku=?, quantity=?, updated_at=datetime('now','localtime')
+                   WHERE material_no=?""",
+                (
+                    name or "",
+                    spec or "",
+                    WIP_CATEGORY_0,
+                    "",
+                    unit or "",
+                    remark or "",
+                    "",
+                    qty,
+                    str(no),
+                ),
+            )
+            n_upd += 1
+        else:
+            db.execute(
+                """INSERT INTO materials(material_no,name,spec,category_0,category,unit,remark,sku,quantity)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (
+                    str(no),
+                    name or "",
+                    spec or "",
+                    WIP_CATEGORY_0,
+                    "",
+                    unit or "",
+                    remark or "",
+                    "",
+                    qty,
+                ),
+            )
+            n_add += 1
+
+    db.commit()
+    log_action("导入半成品", detail=f"新增{n_add} 更新{n_upd}")
+    return jsonify(ok=True, msg=f"新增 {n_add} 条，更新 {n_upd} 条")
+
+# ============================================================
+# 固定资产管理
+# ============================================================
+ASSET_STATUS_OPTIONS = ["在用", "闲置", "维修", "报废", "借出"]
+
+@admin_bp.route("/assets")
+@login_required("admin")
+@require_perm("assets", "view")
+def assets():
+    db = get_db()
+    kw_no     = request.args.get("no", "").strip()
+    kw_name   = request.args.get("name", "").strip()
+    kw_area   = request.args.get("area", "").strip()
+    kw_status = request.args.get("status", "").strip()
+    kw_dept   = request.args.get("department", "").strip()
+    kw_keeper = request.args.get("keeper", "").strip()
+    page  = int(request.args.get("page", 1))
+    size  = 50
+    sort  = request.args.get("sort", "asset_no")
+    order = request.args.get("order", "asc")
+    if sort not in ("asset_no", "asset_type", "name", "status", "department", "keeper", "updated_at"):
+        sort = "asset_no"
+    if order not in ("asc", "desc"):
+        order = "asc"
+
+    where, params = [], []
+    if kw_no:
+        where.append("asset_no LIKE ?"); params.append(f"%{kw_no}%")
+    if kw_name:
+        where.append("name LIKE ?"); params.append(f"%{kw_name}%")
+    if kw_area:
+        where.append("area LIKE ?"); params.append(f"%{kw_area}%")
+    if kw_status:
+        where.append("status = ?"); params.append(kw_status)
+    if kw_dept:
+        where.append("department LIKE ?"); params.append(f"%{kw_dept}%")
+    if kw_keeper:
+        where.append("keeper LIKE ?"); params.append(f"%{kw_keeper}%")
+    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+
+    total = db.execute(f"SELECT COUNT(*) FROM fixed_assets {where_sql}", params).fetchone()[0]
+    rows = db.execute(
+        f"SELECT * FROM fixed_assets {where_sql} ORDER BY {sort} {order} LIMIT ? OFFSET ?",
+        params + [size, (page - 1) * size],
+    ).fetchall()
+
+    type_rows = db.execute(
+        "SELECT DISTINCT asset_type FROM fixed_assets WHERE asset_type IS NOT NULL AND asset_type <> '' ORDER BY asset_type"
+    ).fetchall()
+    asset_types = [r["asset_type"] for r in type_rows]
+
+    assets = [dict(r) for r in rows]
+    max_upload_mb = int(Config.MAX_CONTENT_LENGTH / (1024 * 1024)) if Config.MAX_CONTENT_LENGTH else 0
+
+    return render_template(
+        "admin/assets.html",
+        assets=assets,
+        status_options=ASSET_STATUS_OPTIONS,
+        asset_types=asset_types,
+        total=total, page=page, size=size,
+        kw={"no": kw_no, "name": kw_name, "area": kw_area,
+            "status": kw_status, "department": kw_dept, "keeper": kw_keeper},
+        sort=sort, order=order,
+        max_upload_mb=max_upload_mb,
+    )
+
+
+@admin_bp.route("/assets/<int:aid>/detail")
+@login_required("admin")
+@require_perm("assets", "view")
+def asset_detail(aid):
+    db = get_db()
+    row = db.execute("SELECT * FROM fixed_assets WHERE id=?", (aid,)).fetchone()
+    if not row:
+        return jsonify(ok=False, msg="资产不存在")
+    data = dict(row)
+    data["image_url"]       = f"/static/{data['image']}" if data.get("image") else None
+    data["image_thumb_url"] = f"/static/{data['image_thumb'] or data['image']}" if (data.get("image") or data.get("image_thumb")) else None
+    return jsonify(ok=True, data=data)
+
+
+@admin_bp.route("/assets/new", methods=["POST"])
+@login_required("admin")
+@require_perm("assets", "edit")
+def asset_new():
+    f = request.form
+    no = f["asset_no"].strip()
+    asset_type = f["asset_type"].strip()
+    if not asset_type:
+        return jsonify(ok=False, msg="资产类别编号不能为空")
+
+    db = get_db()
+    orig_rel, thumb_rel = _save_image(request.files.get("image"), no)
+    qr_code = f.get("qr_code", "").strip() or None
+    need_print = 1 if f.get("need_print") in ("1", "on", "true") else 0
+
+    try:
+        db.execute(
+            """INSERT INTO fixed_assets(
+                   asset_no, asset_type, name, spec, status, qr_code,
+                   image, image_thumb, keeper, need_print,
+                   department, area, product_code,
+                   remark, remark2, remark3, updated_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now','localtime'))""",
+            (
+                no, asset_type, f["name"].strip(), f.get("spec", ""),
+                f.get("status", "在用"), qr_code, orig_rel, thumb_rel,
+                f.get("keeper", ""), need_print,
+                f.get("department", ""), f.get("area", ""), f.get("product_code", ""),
+                f.get("remark", ""), f.get("remark2", ""), f.get("remark3", ""),
+            ),
+        )
+        db.commit()
+        log_action("新增固定资产", no, f"类别:{asset_type}")
+        return jsonify(ok=True)
+    except Exception as e:
+        _delete_image(orig_rel, thumb_rel)
+        return jsonify(ok=False, msg=str(e))
+
+
+@admin_bp.route("/assets/<int:aid>/edit", methods=["POST"])
+@login_required("admin")
+@require_perm("assets", "edit")
+def asset_edit(aid):
+    f = request.form
+    db = get_db()
+    old = db.execute("SELECT image, image_thumb FROM fixed_assets WHERE id=?", (aid,)).fetchone()
+    if not old:
+        return jsonify(ok=False, msg="资产不存在")
+
+    old_orig, old_thumb = old["image"], old["image_thumb"]
+    img_file = request.files.get("image")
+    has_new = img_file and img_file.filename
+    remove_flag = f.get("remove_image") == "1"
+    no = f["asset_no"].strip()
+
+    if has_new:
+        final_orig, final_thumb = _save_image(img_file, no)
+    elif remove_flag:
+        final_orig, final_thumb = None, None
+    else:
+        final_orig, final_thumb = old_orig, old_thumb
+
+    asset_type = f["asset_type"].strip()
+    if not asset_type:
+        return jsonify(ok=False, msg="资产类别编号不能为空")
+
+    qr_code = f.get("qr_code", "").strip() or None
+    need_print = 1 if f.get("need_print") in ("1", "on", "true") else 0
+
+    try:
+        db.execute(
+            """UPDATE fixed_assets SET
+                   asset_no=?, asset_type=?, name=?, spec=?, status=?, qr_code=?,
+                   image=?, image_thumb=?, keeper=?, need_print=?,
+                   department=?, area=?, product_code=?,
+                   remark=?, remark2=?, remark3=?,
+                   updated_at=datetime('now','localtime')
+               WHERE id=?""",
+            (
+                no, asset_type, f["name"].strip(), f.get("spec", ""),
+                f.get("status", "在用"), qr_code, final_orig, final_thumb,
+                f.get("keeper", ""), need_print,
+                f.get("department", ""), f.get("area", ""), f.get("product_code", ""),
+                f.get("remark", ""), f.get("remark2", ""), f.get("remark3", ""),
+                aid,
+            ),
+        )
+        db.commit()
+    except Exception as e:
+        return jsonify(ok=False, msg=str(e))
+
+    if old_orig and (old_orig != final_orig or old_thumb != final_thumb):
+        _delete_image(old_orig, old_thumb)
+
+    log_action("编辑固定资产", no, f"类别:{asset_type}")
+    return jsonify(ok=True)
+
+
+@admin_bp.route("/assets/<int:aid>/delete", methods=["POST"])
+@login_required("admin")
+@require_perm("assets", "delete")
+def asset_delete(aid):
+    db = get_db()
+    row = db.execute("SELECT asset_no, image, image_thumb FROM fixed_assets WHERE id=?", (aid,)).fetchone()
+    if not row:
+        return jsonify(ok=False, msg="资产不存在")
+    db.execute("DELETE FROM fixed_assets WHERE id=?", (aid,))
+    db.commit()
+    if row["image"] or row["image_thumb"]:
+        _delete_image(row["image"], row["image_thumb"])
+    log_action("删除固定资产", row["asset_no"])
+    return jsonify(ok=True)
+
+
+@admin_bp.route("/assets/export")
+@login_required("admin")
+@require_perm("assets", "view")
+def assets_export():
+    from openpyxl import Workbook
+    from openpyxl.drawing.image import Image as XLImage
+    from PIL import Image as PILImage
+    from io import BytesIO as _BIO
+
+    db = get_db()
+    kw_no     = request.args.get("no", "").strip()
+    kw_name   = request.args.get("name", "").strip()
+    kw_type   = request.args.get("asset_type", "").strip()
+    kw_status = request.args.get("status", "").strip()
+    kw_dept   = request.args.get("department", "").strip()
+    kw_keeper = request.args.get("keeper", "").strip()
+
+    where, params = [], []
+    if kw_no:     where.append("asset_no LIKE ?");   params.append(f"%{kw_no}%")
+    if kw_name:   where.append("name LIKE ?");       params.append(f"%{kw_name}%")
+    if kw_type:   where.append("asset_type = ?");    params.append(kw_type)
+    if kw_status: where.append("status = ?");        params.append(kw_status)
+    if kw_dept:   where.append("department LIKE ?"); params.append(f"%{kw_dept}%")
+    if kw_keeper: where.append("keeper LIKE ?");     params.append(f"%{kw_keeper}%")
+    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+
+    rows = db.execute(f"SELECT * FROM fixed_assets {where_sql} ORDER BY asset_no", params).fetchall()
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "固定资产"
+    ws.append(["资产编号", "资产类别编号", "名称", "规格型号", "使用状态",
+               "资产二维码", "保管人", "是否需要打印", "部门", "区域",
+               "商品编码", "备注", "图片"])
+    widths = {"A": 16, "B": 14, "C": 20, "D": 16, "E": 10, "F": 20,
+              "G": 10, "H": 12, "I": 12, "J": 12, "K": 16,
+              "L": 20, "M": 18}
+    for col, w in widths.items():
+        ws.column_dimensions[col].width = w
+
+    DISPLAY_W, DISPLAY_H = 80, 80
+    for idx, r in enumerate(rows, start=2):
+        ws.cell(row=idx, column=1, value=r["asset_no"])
+        ws.cell(row=idx, column=2, value=r["asset_type"])
+        ws.cell(row=idx, column=3, value=r["name"])
+        ws.cell(row=idx, column=4, value=r["spec"])
+        ws.cell(row=idx, column=5, value=r["status"])
+        ws.cell(row=idx, column=6, value=r["qr_code"] or "")
+        ws.cell(row=idx, column=7, value=r["keeper"])
+        ws.cell(row=idx, column=8, value=1 if r["need_print"] else 0)
+        ws.cell(row=idx, column=9, value=r["department"])
+        ws.cell(row=idx, column=10, value=r["area"])
+        ws.cell(row=idx, column=11, value=r["product_code"])
+        ws.cell(row=idx, column=12, value=r["remark"])
+        ws.row_dimensions[idx].height = 65
+
+        img_rel = r["image"] or r["image_thumb"]
+        if img_rel:
+            img_path = os.path.join(Config.BASE_DIR, "static", img_rel)
+            if os.path.isfile(img_path):
+                try:
+                    pil = PILImage.open(img_path)
+                    if getattr(pil, "is_animated", False):
+                        pil.seek(0)
+                    pil = pil.convert("RGB")
+                    pil.thumbnail((DISPLAY_W * 2, DISPLAY_H * 2), PILImage.LANCZOS)
+                    bio_img = _BIO()
+                    pil.save(bio_img, format="PNG")
+                    bio_img.seek(0)
+                    xl_img = XLImage(bio_img)
+                    xl_img.width = DISPLAY_W
+                    xl_img.height = DISPLAY_H
+                    ws.add_image(xl_img, f"M{idx}")
+                except Exception as e:
+                    ws.cell(row=idx, column=13, value=f"[图片无法嵌入] {type(e).__name__}")
+            else:
+                ws.cell(row=idx, column=13, value="[文件不存在]")
+        else:
+            ws.cell(row=idx, column=13, value="无")
+
+    ws.freeze_panes = "A2"
+    bio = BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+    log_action("导出固定资产 Excel", detail=f"共{len(rows)}条")
+    return send_file(
+        bio, as_attachment=True,
+        download_name=f"assets_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@admin_bp.route("/assets/template")
+@login_required("admin")
+@require_perm("assets", "view")
+def assets_template():
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "模板"
+    ws.append(["资产编号", "资产类别编号", "名称", "规格型号", "使用状态",
+               "资产二维码", "保管人", "是否需要打印", "部门", "区域",
+               "商品编码", "备注"])
+    ws.append(["FA-001", "FA", "示例资产", "M4*10", "在用", "ASSET-FA-001",
+               "张三", 1, "信息部", "A区", "P001", "备注"])
+    bio = BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+    return send_file(
+        bio, as_attachment=True,
+        download_name="assets_template.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@admin_bp.route("/assets/import", methods=["POST"])
+@login_required("admin")
+@require_perm("assets", "edit")
+def assets_import():
+    from openpyxl import load_workbook
+    file = request.files.get("file")
+    if not file or not file.filename.endswith(".xlsx"):
+        return jsonify(ok=False, msg="请上传 .xlsx 文件")
+    wb = load_workbook(file)
+    ws = wb.active
+    db = get_db()
+    n_add = n_upd = 0
+
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if not row or not row[0]:
+            continue
+        vals = list(row) + [None] * 14
+        (no, asset_type, name, spec, status, qr_code,
+         keeper, need_print_raw, department, area,
+         product_code, remark, remark2, remark3) = vals[:14]
+
+        if not no or not name:
+            continue
+        asset_type = (asset_type or "").strip()
+        if not asset_type:
+            continue
+
+        need_print = 1 if str(need_print_raw).strip() in ("1", "是", "Y", "y", "true", "True") else 0
+        qr_code = (qr_code or "").strip() or None
+
+        exist = db.execute("SELECT 1 FROM fixed_assets WHERE asset_no=?", (str(no),)).fetchone()
+        if exist:
+            db.execute(
+                """UPDATE fixed_assets SET
+                       asset_type=?, name=?, spec=?, status=?, qr_code=?,
+                       keeper=?, need_print=?, department=?, area=?,
+                       product_code=?, remark=?, remark2=?, remark3=?,
+                       updated_at=datetime('now','localtime')
+                   WHERE asset_no=?""",
+                (asset_type, name, spec or "", status or "在用", qr_code,
+                 keeper or "", need_print, department or "", area or "",
+                 product_code or "", remark or "", remark2 or "", remark3 or "",
+                 str(no)),
+            )
+            n_upd += 1
+        else:
+            db.execute(
+                """INSERT INTO fixed_assets(
+                       asset_no, asset_type, name, spec, status, qr_code,
+                       keeper, need_print, department, area,
+                       product_code, remark, remark2, remark3
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (str(no), asset_type, name, spec or "", status or "在用", qr_code,
+                 keeper or "", need_print, department or "", area or "",
+                 product_code or "", remark or "", remark2 or "", remark3 or ""),
+            )
+            n_add += 1
+
+    db.commit()
+    log_action("导入固定资产", detail=f"新增{n_add} 更新{n_upd}")
+    return jsonify(ok=True, msg=f"新增 {n_add} 条，更新 {n_upd} 条")
+
+
+@admin_bp.route("/api/assets/search")
+@login_required("admin")
+@require_perm("assets", "view")
+def assets_search():
+    db = get_db()
+    kw = request.args.get("kw", "").strip()
+    if not kw:
+        rows = db.execute("SELECT id, asset_no, name FROM fixed_assets ORDER BY asset_no LIMIT 20").fetchall()
+    else:
+        rows = db.execute(
+            """SELECT id, asset_no, name FROM fixed_assets
+               WHERE asset_no LIKE ? OR name LIKE ?
+               ORDER BY asset_no LIMIT 20""",
+            (f"%{kw}%", f"%{kw}%"),
+        ).fetchall()
+    return jsonify(ok=True, data=[dict(r) for r in rows])
+
 
 # ============================================================
 # 物料类别
@@ -680,7 +1546,7 @@ def type_edit(tid):
 
 @admin_bp.route("/types/<tid>/delete", methods=["POST"])
 @login_required("admin")
-@require_perm("types", "edit")
+@require_perm("types", "delete")
 def type_delete(tid):
     db = get_db()
     db.execute("DELETE FROM materials_type WHERE type_id=?", (tid,))
@@ -769,7 +1635,7 @@ def user_new():
 
 @admin_bp.route("/users/<int:uid>/delete", methods=["POST"])
 @login_required("admin")
-@require_perm("users", "edit")
+@require_perm("users", "delete")
 def user_delete(uid):
     current = session.get("user") or {}
     is_super = current.get("username") == "admin"
@@ -874,8 +1740,6 @@ def user_perms_save(uid):
     for module, actions in PERM_MODULES.items():
         p = perms.get(module, {}) or {}
         clean[module] = {
-            "view": bool(p.get("view")),
-            "edit": bool(p.get("edit")),
             "view":   bool(p.get("view"))   if "view"   in actions else False,
             "edit":   bool(p.get("edit"))   if "edit"   in actions else False,
             "delete": bool(p.get("delete")) if "delete" in actions else False,

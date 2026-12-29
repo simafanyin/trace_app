@@ -35,8 +35,9 @@
             <td>{{ t.category }}</td>
             <td>
               {% if has_perm('types', 'edit') %}
-                <!-- ✅ 关键改动：把整条 dict 用 data-type 传出去 -->
                 <button class="btn-edit-type" data-type='{{ t | tojson | e }}'>编辑</button>
+              {% endif %}
+              {% if has_perm('types', 'delete') %}
                 <button onclick="delType('{{ t.type_id }}')">删除</button>
               {% endif %}
             </td>

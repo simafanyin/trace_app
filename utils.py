@@ -69,6 +69,7 @@ def log_action(action, target="", detail=""):
 PERM_MODULES = {
     "materials": {"view", "edit", "delete"},
     "wip":       {"view", "edit", "delete"},
+    "assets":    {"view", "edit", "delete"}, 
     "types":     {"view", "edit", "delete"},
     "users":     {"view", "edit", "delete"},
     "qrcodes":   {"view"},
@@ -81,6 +82,7 @@ PERM_MODULES = {
 PERM_MODULE_NAMES = {
     "materials": "低值易耗品管理",
     "wip":       "半成品管理",
+    "assets":    "固定资产管理",
     "types":     "物料类别",
     "users":     "人员管理",
     "qrcodes":   "二维码打印",

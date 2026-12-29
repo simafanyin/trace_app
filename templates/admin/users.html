@@ -43,7 +43,7 @@
                 {% if has_perm('users', 'edit') %}
                   <button onclick="openPerm({{ u.id }}, '{{ u.user_name|e }}', '{{ u.display_name|e }}')">权限</button>
                   <button onclick="changePwd({{ u.id }})">修改密码</button>
-                  {% if u.user_name != 'admin' %}
+                  {% if has_perm('users', 'delete') and u.user_name != 'admin' %}
                     <button onclick="delUser({{ u.id }})">删除</button>
                   {% endif %}
                 {% endif %}

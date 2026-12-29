@@ -136,8 +136,7 @@
             <td>{{ m.warn_qty if m.warn_qty is not none and m.warn_qty != '' else '-' }}</td>
             <td>{{ m.updated_at }}</td>
             <td class="op-cell">
-              <button class="btn-detail-material"
-                data-no="{{ m.material_no }}">详情</button>
+              <button class="btn-detail-material" data-no="{{ m.material_no }}">详情</button>
               {% if has_perm('materials', 'edit') %}
                 <button class="btn-edit-material" data-material='{{ m | tojson | e }}'>编辑</button>
                 <button class="btn-stocktake"
@@ -152,8 +151,13 @@
                         data-no="{{ m.material_no }}"
                         data-name="{{ m.name|e }}"
                         data-qty="{{ m.quantity }}">出库</button>
+              {% endif %}
+
+              {% if has_perm('materials', 'delete') %}
                 <button onclick="delMaterial('{{ m.material_no }}')">删除</button>
-              {% else %}
+              {% endif %}
+
+              {% if not has_perm('materials', 'edit') and not has_perm('materials', 'delete') %}
                 <span class="no-img">—</span>
               {% endif %}
             </td>
@@ -195,9 +199,8 @@
     <input name="spec" placeholder="规格型号">
     <select name="category_0" required>
       <option value="">一级分类</option>
-        <option value="耗材">耗材</option>
-        <option value="工具">工具</option>
-      </option>
+      <option value="耗材">耗材</option>
+      <option value="工具">工具</option>
     </select>
     <select name="category">
       {% for t in types %}<option value="{{ t.category }}">{{ t.category }}</option>{% endfor %}

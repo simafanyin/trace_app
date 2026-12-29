@@ -1,0 +1,701 @@
+{% extends "base.html" %}
+
+{% macro build_url(no=kw.no, name=kw.name, category=kw.category,
+                   sort=sort, order=order, page=1) -%}
+  ?no={{ no|urlencode }}&name={{ name|urlencode }}&category={{ category|urlencode }}
+  &sort={{ sort|urlencode }}&order={{ order|urlencode }}&page={{ page }}
+{%- endmacro %}
+
+{% macro sort_head(field, label) -%}
+  {% set next_order = 'asc' if (sort != field or order == 'desc') else 'desc' %}
+  {% set arrow = '⇅' %}
+  {% if sort == field %}
+    {% set arrow = '▲' if order == 'asc' else '▼' %}
+  {% endif %}
+  <a class="sort-link" href="{{ build_url(sort=field, order=next_order, page=1) }}">
+    {{ label }} <span class="arrow {% if sort==field %}active{% endif %}">{{ arrow }}</span>
+  </a>
+{%- endmacro %}
+
+{% block body %}
+<div class="layout">
+  {% include "admin/_nav.html" %}
+  <main class="main">
+
+    <div class="main-header">
+      <h1>半成品管理</h1>
+    </div>
+
+    <div class="filter-bar">
+      <form class="filter" method="get" id="searchForm">
+        <div class="lookup-wrap">
+          <input name="no" id="wKwNo" placeholder="物料号（输入联想）"
+                 value="{{ kw.no }}" autocomplete="off">
+          <div class="lookup-drop" id="wKwNoDrop"></div>
+        </div>
+
+        <div class="lookup-wrap">
+          <input name="name" id="wKwName" placeholder="物料名称（输入联想）"
+                 value="{{ kw.name }}" autocomplete="off">
+          <div class="lookup-drop" id="wKwNameDrop"></div>
+        </div>
+
+        <input type="hidden" name="sort"  value="{{ sort }}">
+        <input type="hidden" name="order" value="{{ order }}">
+
+        <button type="submit">查找</button>
+        <button type="button" class="btn-reset" onclick="resetSearch()">重置</button>
+
+        {% if has_perm('wip', 'edit') %}
+          <button type="button" onclick="openModal('importModal')">导入</button>
+        {% endif %}
+        <button type="button" class="btn" id="btnExport">导出</button>
+      </form>
+    </div>
+
+    <div class="table-scroll">
+      <table class="table">
+        <thead>
+          <tr>
+            <th style="width:56px;">序号</th>
+            <th>图片</th>
+            <th>{{ sort_head('material_no', '产品编码') }}</th>
+            <th>{{ sort_head('name', '产品名称') }}</th>
+            <th>{{ sort_head('quantity', '库存') }}</th>
+            <th>单位</th>
+            <th>规格</th>
+            <th>备注</th>
+            <th>{{ sort_head('updated_at', '更新时间') }}</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in materials %}
+          <tr>
+            <td>{{ (page - 1) * size + loop.index }}</td>
+            <td>
+              {% if m.image_thumb or m.image %}
+                <img class="thumb"
+                     src="{{ url_for('static', filename=m.image_thumb or m.image) }}"
+                     data-src="{{ url_for('static', filename=m.image or m.image_thumb) }}"
+                     alt="{{ m.name }}">
+              {% else %}
+                <span class="no-img">—</span>
+              {% endif %}
+            </td>
+            <td>{{ m.material_no }}</td>
+            <td>{{ m.name }}</td>
+            <td>{{ m.quantity }}</td>
+            <td>{{ m.unit }}</td>
+            <!-- ★ spec截断：只显示前 10 字，悬停看全文 -->
+            <td class="remark-cell" title="{{ m.spec or '' }}">
+              {% if m.spec %}
+                {{ m.spec[:10] }}{% if m.spec|length > 10 %}…{% endif %}
+              {% else %}
+                <span class="no-img"></span>
+              {% endif %}
+            </td>
+            <td class="remark-cell" title="{{ m.remark or '' }}">
+              {% if m.remark %}{{ m.remark[:10] }}{% if m.remark|length > 10 %}…{% endif %}
+              {% else %}<span class="no-img"></span>{% endif %}
+            </td>
+            
+            <td>{{ m.updated_at }}</td>
+            <td class="op-cell">
+              <button class="btn-detail-material" data-no="{{ m.material_no }}">详情</button>
+
+              {% if has_perm('wip', 'edit') %}
+                <button class="btn-edit-material" data-material='{{ m | tojson | e }}'>编辑</button>
+                <button class="btn-stocktake"
+                        data-no="{{ m.material_no }}"
+                        data-name="{{ m.name|e }}"
+                        data-qty="{{ m.quantity }}">盘点</button>
+                <button class="btn-inbound"
+                        data-no="{{ m.material_no }}"
+                        data-name="{{ m.name|e }}"
+                        data-qty="{{ m.quantity }}">入库</button>
+                <button class="btn-outbound"
+                        data-no="{{ m.material_no }}"
+                        data-name="{{ m.name|e }}"
+                        data-qty="{{ m.quantity }}">出库</button>
+              {% endif %}
+
+              {% if has_perm('wip', 'delete') %}
+                <button onclick="delMaterial('{{ m.material_no }}')">删除</button>
+              {% endif %}
+
+              {% if not has_perm('wip', 'edit') and not has_perm('wip', 'delete') %}
+                <span class="no-img"></span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="pager">
+      <span class="total-info">共 <b>{{ total }}</b> 条记录</span>
+      <span class="page-info">
+        第 {{ page }} 页 / 共 {{ ((total - 1) // size) + 1 if total > 0 else 1 }} 页
+      </span>
+      {% if page > 1 %}
+        <a href="{{ build_url(sort=sort, order=order, page=page-1) }}">上一页</a>
+      {% else %}
+        <span class="disabled">上一页</span>
+      {% endif %}
+      {% if page * size < total %}
+        <a href="{{ build_url(sort=sort, order=order, page=page+1) }}">下一页</a>
+      {% else %}
+        <span class="disabled">下一页</span>
+      {% endif %}
+    </div>
+  </main>
+</div>
+
+<!-- ============ 新增 暂不开放 ============ -->
+<div id="newModal" class="modal">
+  <form class="modal-box" method="post"
+        action="{{ url_for('admin.wip_new') }}"
+        enctype="multipart/form-data"
+        onsubmit="return submitJson(event,this)">
+    <h3>新增半成品</h3>
+    <input name="material_no" placeholder="物料号*" required>
+    <input name="name" placeholder="物料名称*" required>
+    <input name="spec" placeholder="规格型号">
+    <input name="category_0" value="WIP" readonly title="半成品固定为 WIP">
+    <select name="category">
+      <option value="">二级分类</option>
+      {% for t in types %}<option value="{{ t.category }}">{{ t.category }}</option>{% endfor %}
+    </select>
+    <input name="unit" placeholder="单位">
+    <input name="quantity" type="number" placeholder="库存" value="0">
+    <div class="edit-field">
+      <label>预警值</label>
+      <input name="warn_qty" type="number" min="0" placeholder="库存 ≤ 预警值时高亮（可选）">
+    </div>
+    <textarea name="sku" class="edit-sku" rows="2" placeholder="SKU（长文本，可多行）"></textarea>
+    <textarea name="remark" placeholder="备注"></textarea>
+    <label class="upload-line">
+      图片：
+      <input type="file" name="image" accept="image/*" onchange="preview(this,'newPreview')">
+    </label>
+    <img id="newPreview" class="preview" style="display:none;">
+    <div class="modal-actions">
+      <button type="button" onclick="closeModal('newModal')">取消</button>
+      <button>保存</button>
+    </div>
+  </form>
+</div>
+
+<!-- ============ 编辑 ============ -->
+<div id="editModal" class="modal">
+  <form class="modal-box modal-box-wide edit-modal"
+        method="post" id="editForm"
+        enctype="multipart/form-data"
+        onsubmit="return submitJson(event,this)">
+
+    <div class="edit-header">
+      <h3>编辑半成品</h3>
+      <button type="button" class="edit-close" onclick="closeModal('editModal')">✕</button>
+    </div>
+
+    <div class="edit-body">
+      <!-- 左侧图片 -->
+      <div class="detail-image-panel">
+        <div class="detail-image-wrap">
+          <img id="editCurrentImg" src="" alt="" style="display:none;">
+          <div id="editNoImg" class="no-img-box">暂无图片</div>
+        </div>
+        <div class="detail-image-caption">点击图片可放大</div>
+        <label class="file-label">
+          <input type="file" name="image" accept="image/*"
+                 onchange="preview(this,'editPreview')" hidden>
+          <span class="file-btn">选择图片</span>
+        </label>
+        <label class="remove-line">
+          <input type="checkbox" name="remove_image" value="1">
+          <span>删除当前图片</span>
+        </label>
+        <div class="edit-preview-wrap">
+          <img id="editPreview" class="preview" style="display:none;" alt="预览">
+        </div>
+      </div>
+
+      <!-- 右侧字段 -->
+      <div class="detail-fields">
+        <div class="detail-section">
+          <div class="detail-section-title">基本信息</div>
+
+          <div class="edit-field">
+            <label>产品编号 <span class="req">*</span></label>
+            <input name="material_no" readonly title="产品号不可修改">
+          </div>
+          <div class="edit-field">
+            <label>产品名称 <span class="req">*</span></label>
+            <input name="name" placeholder="请输入物料名称" required>
+          </div>
+          <div class="edit-field">
+            <label>规格型号</label>
+            <input name="spec" placeholder="如 M4*10">
+          </div>
+          <div class="edit-field">
+            <label>当前库存</label>
+            <input name="quantity" type="number" readonly>
+            <div class="edit-tip">库存请通过入库 / 出库 / 盘点操作修改</div>
+          </div>
+          <div class="edit-field">
+            <label>单位</label>
+            <input name="unit" placeholder="如 个 / 盒 / 双">
+          </div>
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">备注</div>
+          <textarea name="remark" class="edit-remark" placeholder="填写备注信息（可选）"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <div class="edit-footer">
+      <button type="button" class="btn-secondary" onclick="closeModal('editModal')">取消</button>
+      <button type="submit" class="btn-primary">保存</button>
+    </div>
+
+  </form>
+</div>
+
+<!-- ============ 导入 ============ -->
+<div id="importModal" class="modal">
+  <form class="modal-box" method="post"
+        action="{{ url_for('admin.wip_import') }}"
+        enctype="multipart/form-data"
+        onsubmit="return submitImport(event,this)">
+    <h3>导入半成品</h3>
+    <p><a href="{{ url_for('admin.wip_template') }}">下载导入模板</a></p>
+    <input type="file" name="file" accept=".xlsx" required>
+    <div class="modal-actions">
+      <button type="button" onclick="closeModal('importModal')">取消</button>
+      <button>导入</button>
+    </div>
+  </form>
+</div>
+
+<!-- ============ 入库 / 出库 / 盘点 / 详情 弹框：与 materials.html 相同，只改 ID 前缀 w ============ -->
+<!-- 这里直接复用 materials.html 的 inboundModal/outboundModal/stocktakeModal/detailModal，
+     把 id 里的 in/out/st/d 保持不变即可（同一页面不会有冲突），JS 里 fetch 地址改为 /admin/wip/... -->
+
+<div id="inboundModal" class="modal">
+  <form class="modal-box" id="inboundForm">
+    <h3>入库</h3>
+    <div class="modal-info">
+      <div class="row"><span>物料号</span><b id="inMaterialNo"></b></div>
+      <div class="row"><span>名称</span><b id="inMaterialName"></b></div>
+      <div class="row"><span>当前库存</span><b id="inMaterialQty" class="qty"></b></div>
+    </div>
+    <input type="hidden" name="material_no" id="inMaterialNoInput">
+    <input name="quantity" type="number" min="1" placeholder="入库数量*" required>
+    <textarea name="remark" placeholder="备注（可选）"></textarea>
+    <div class="modal-actions">
+      <button type="button" onclick="closeModal('inboundModal')">取消</button>
+      <button type="submit">确认入库</button>
+    </div>
+  </form>
+</div>
+
+<div id="outboundModal" class="modal">
+  <form class="modal-box" id="outboundForm">
+    <h3>领用出库</h3>
+    <div class="modal-info">
+      <div class="row"><span>物料号</span><b id="outMaterialNo"></b></div>
+      <div class="row"><span>名称</span><b id="outMaterialName"></b></div>
+      <div class="row"><span>当前库存</span><b id="outMaterialQty" class="qty"></b></div>
+    </div>
+    <input type="hidden" name="material_no" id="outMaterialNoInput">
+    <input name="quantity" type="number" min="1" placeholder="领用数量*" required>
+    <select name="belong" required>
+      <option value="">请选择归属*</option>
+      {% for b in belongs %}<option value="{{ b }}">{{ b }}</option>{% endfor %}
+    </select>
+    <textarea name="remark" placeholder="备注（可选）"></textarea>
+    <div class="modal-actions">
+      <button type="button" onclick="closeModal('outboundModal')">取消</button>
+      <button type="submit">确认出库</button>
+    </div>
+  </form>
+</div>
+
+<div id="stocktakeModal" class="modal">
+  <form class="modal-box" id="stocktakeForm">
+    <h3>数据盘点</h3>
+    <div class="modal-info">
+      <div class="row"><span>物料号</span><b id="stMaterialNo"></b></div>
+      <div class="row"><span>名称</span><b id="stMaterialName"></b></div>
+      <div class="row"><span>当前库存</span><b id="stMaterialQty" class="qty"></b></div>
+    </div>
+    <input type="hidden" name="material_no" id="stMaterialNoInput">
+    <input name="after_qty" type="number" min="0" placeholder="盘点后数量*" required>
+    <textarea name="remark" placeholder="备注（可选）"></textarea>
+    <div class="modal-actions">
+      <button type="button" onclick="closeModal('stocktakeModal')">取消</button>
+      <button type="submit">提交盘点</button>
+    </div>
+  </form>
+</div>
+
+
+<div id="detailModal" class="modal">
+  <div class="modal-box modal-box-wide detail-modal">
+    <div class="detail-header">
+      <h3>半成品详情</h3>
+      <button type="button" class="detail-close" onclick="closeModal('detailModal')">✕</button>
+    </div>
+    <div class="detail-body">
+      <div class="detail-image-panel">
+        <div class="detail-image-wrap">
+          <img id="dImage" src="" alt="" style="display:none;">
+          <div id="dNoImage" class="no-img-box">暂无图片</div>
+        </div>
+        <div class="detail-image-caption">点击图片可放大</div>
+      </div>
+      <div class="detail-fields">
+        <div class="detail-section">
+          <div class="detail-section-title">基本信息</div>
+          <div class="detail-grid">
+            <div class="detail-row"><span class="label">物料号</span><b class="value" id="dMaterialNoV">-</b></div>
+            <div class="detail-row"><span class="label">名称</span><b class="value" id="dName">-</b></div>
+            <div class="detail-row"><span class="label">规格型号</span><b class="value" id="dSpec">-</b></div>
+            <div class="detail-row"><span class="label">当前库存</span><b class="value value-qty" id="dQuantity">0</b></div>
+            <div class="detail-row"><span class="label">单位</span><b class="value" id="dUnit">-</b></div>
+          </div>
+        </div>
+        <div class="detail-section">
+          <div class="detail-section-title">备注</div>
+          <div class="detail-remark-box" id="dRemarkBox"><span id="dRemark">无</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="bigImgLayer" class="big-img-layer" onclick="hideBig()">
+  <img id="bigImg" src="">
+</div>
+
+<div id="exportMask" class="loading-mask" style="display:none;">
+  <div class="loading-box">
+    <div class="loading-spinner"></div>
+    <div class="loading-text" id="exportMaskText">正在导出，请稍候…</div>
+  </div>
+</div>
+
+<script>
+/* ============ 基础 ============ */
+const API_BASE = '/admin/wip';
+function openModal(id){ document.getElementById(id).style.display = 'flex'; }
+function closeModal(id){ document.getElementById(id).style.display = 'none'; }
+
+function saveScrollPos() {
+  const scroller = document.querySelector('.table-scroll');
+  if (scroller) sessionStorage.setItem('wip_scrollTop', scroller.scrollTop);
+}
+function resetSearch(){ location.href = location.pathname + '?page=1'; }
+
+document.querySelectorAll('.thumb').forEach(img => {
+  img.addEventListener('click', () => showBig(img.dataset.src));
+});
+
+/* ============ 编辑 ============ */
+function editMaterial(m){
+  const f = document.getElementById('editForm');
+  f.action = API_BASE + '/' + encodeURIComponent(m.material_no) + '/edit';
+  const simpleFields = ['material_no','name','spec','unit','quantity','remark','sku','warn_qty'];
+  for (const k of simpleFields) if (f[k]) f[k].value = m[k] ?? '';
+
+  const sel = document.getElementById('editCategory');
+  if (sel) {
+    const target = m.category ?? '';
+    let matched = false;
+    for (const opt of sel.options) {
+      if (opt.value === target) { opt.selected = true; matched = true; }
+      else opt.selected = false;
+    }
+    if (!matched) sel.selectedIndex = -1;
+  }
+
+  const cur  = document.getElementById('editCurrentImg');
+  const none = document.getElementById('editNoImg');
+  if (m.image) {
+    cur.src = '/static/' + (m.image_thumb || m.image);
+    cur.style.display = 'block';
+    cur.onclick = () => showBig('/static/' + m.image);
+    none.style.display = 'none';
+  } else {
+    cur.style.display = 'none';
+    none.style.display = 'block';
+  }
+
+  f.image.value = '';
+  const prev = document.getElementById('editPreview');
+  prev.style.display = 'none'; prev.src = '';
+  if (f.remove_image) f.remove_image.checked = false;
+  openModal('editModal');
+}
+document.querySelectorAll('.btn-edit-material').forEach(btn => {
+  btn.addEventListener('click', () => editMaterial(JSON.parse(btn.dataset.material)));
+});
+
+/* ============ 图片预览 / 放大 ============ */
+function preview(input, previewId){
+  const p = document.getElementById(previewId);
+  if (input.files && input.files[0]) {
+    const reader = new FileReader();
+    reader.onload = e => { p.src = e.target.result; p.style.display = 'block'; };
+    reader.readAsDataURL(input.files[0]);
+  } else { p.style.display = 'none'; p.src = ''; }
+}
+function showBig(src){ document.getElementById('bigImg').src = src; document.getElementById('bigImgLayer').style.display = 'flex'; }
+function hideBig(){ document.getElementById('bigImgLayer').style.display = 'none'; }
+
+/* ============ 新增/编辑提交 ============ */
+async function submitJson(e, form){
+  e.preventDefault();
+  const fileInput = form.querySelector('input[type="file"][name="image"]');
+  if (fileInput && fileInput.files && fileInput.files[0]) {
+    const maxMB = {{ max_upload_mb or 0 }};
+    if (maxMB > 0 && fileInput.files[0].size > maxMB * 1024 * 1024) {
+      alert(`图片不能超过 ${maxMB}MB`);
+      return false;
+    }
+  }
+  const r = await fetch(form.action, {method:'POST', body:new FormData(form)});
+  const j = await r.json();
+  if (j.ok) { saveScrollPos(); location.reload(); } else alert(j.msg || '失败');
+  return false;
+}
+
+/* ============ 导入 ============ */
+async function submitImport(e, form){
+  e.preventDefault();
+  const r = await fetch(form.action, {method:'POST', body:new FormData(form)});
+  const j = await r.json();
+  alert(j.msg || '完成');
+  if (j.ok) location.reload();
+  return false;
+}
+
+/* ============ 删除 ============ */
+async function delMaterial(no){
+  if (!confirm('确认删除 ' + no + ' ？')) return;
+  await fetch(API_BASE + '/' + encodeURIComponent(no) + '/delete', {method:'POST'});
+  saveScrollPos();
+  location.reload();
+}
+
+/* ============ 入库 ============ */
+function openInbound(no, name, qty){
+  document.getElementById('inMaterialNo').textContent = no;
+  document.getElementById('inMaterialName').textContent = name;
+  document.getElementById('inMaterialQty').textContent = qty;
+  const f = document.getElementById('inboundForm'); f.reset();
+  document.getElementById('inMaterialNoInput').value = no;
+  openModal('inboundModal');
+}
+document.getElementById('inboundForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const no = document.getElementById('inMaterialNoInput').value;
+  const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+  try {
+    const r = await fetch(API_BASE + '/' + encodeURIComponent(no) + '/inbound', {method:'POST', body:new FormData(form)});
+    const j = await r.json();
+    if (j.ok) { saveScrollPos(); alert(j.msg || '入库成功'); location.reload(); }
+    else { alert(j.msg || '失败'); btn.disabled = false; }
+  } catch (err) { alert('网络错误：' + err.message); btn.disabled = false; }
+});
+document.querySelectorAll('.btn-inbound').forEach(btn => {
+  btn.addEventListener('click', () => openInbound(btn.dataset.no, btn.dataset.name, +btn.dataset.qty));
+});
+
+/* ============ 出库 ============ */
+function openOutbound(no, name, qty){
+  document.getElementById('outMaterialNo').textContent = no;
+  document.getElementById('outMaterialName').textContent = name;
+  document.getElementById('outMaterialQty').textContent = qty;
+  const f = document.getElementById('outboundForm'); f.reset();
+  document.getElementById('outMaterialNoInput').value = no;
+  f.quantity.max = qty;
+  openModal('outboundModal');
+}
+document.getElementById('outboundForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  if (!form.belong.value) { alert('请选择归属'); return; }
+  const no = document.getElementById('outMaterialNoInput').value;
+  const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+  try {
+    const r = await fetch(API_BASE + '/' + encodeURIComponent(no) + '/outbound', {method:'POST', body:new FormData(form)});
+    const j = await r.json();
+    if (j.ok) { saveScrollPos(); alert(j.msg || '出库成功'); location.reload(); }
+    else { alert(j.msg || '失败'); btn.disabled = false; }
+  } catch (err) { alert('网络错误：' + err.message); btn.disabled = false; }
+});
+document.querySelectorAll('.btn-outbound').forEach(btn => {
+  btn.addEventListener('click', () => openOutbound(btn.dataset.no, btn.dataset.name, +btn.dataset.qty));
+});
+
+/* ============ 盘点 ============ */
+function openStocktake(no, name, qty){
+  document.getElementById('stMaterialNo').textContent = no;
+  document.getElementById('stMaterialName').textContent = name;
+  document.getElementById('stMaterialQty').textContent = qty;
+  const f = document.getElementById('stocktakeForm'); f.reset();
+  document.getElementById('stMaterialNoInput').value = no;
+  f.after_qty.value = qty;
+  openModal('stocktakeModal');
+}
+document.getElementById('stocktakeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const no = document.getElementById('stMaterialNoInput').value;
+  const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+  try {
+    const r = await fetch(API_BASE + '/' + encodeURIComponent(no) + '/stocktake', {method:'POST', body:new FormData(form)});
+    const j = await r.json();
+    if (j.ok) { saveScrollPos(); alert(j.msg || '盘点成功'); location.reload(); }
+    else { alert(j.msg || '失败'); btn.disabled = false; }
+  } catch (err) { alert('网络错误：' + err.message); btn.disabled = false; }
+});
+document.querySelectorAll('.btn-stocktake').forEach(btn => {
+  btn.addEventListener('click', () => openStocktake(btn.dataset.no, btn.dataset.name, +btn.dataset.qty));
+});
+
+/* ============ 详情 ============ */
+document.querySelectorAll('.btn-detail-material').forEach(btn => {
+  btn.addEventListener('click', () => openDetail(btn.dataset.no));
+});
+
+async function openDetail(no){
+  const r = await fetch(API_BASE + '/' + encodeURIComponent(no) + '/detail');
+  const j = await r.json();
+  if (!j.ok) { alert(j.msg || '读取失败'); return; }
+
+  const d = j.data;
+  const setText = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = (val === null || val === undefined || val === '') ? '-' : val;
+  };
+
+  setText('dMaterialNoV', d.material_no);
+  setText('dName', d.name);
+  setText('dSpec', d.spec);
+  setText('dUnit', d.unit);
+
+  const qtyEl = document.getElementById('dQuantity');
+  if (qtyEl) {
+    qtyEl.textContent = d.quantity ?? 0;
+    if (d.warn_qty != null && d.warn_qty !== '' && d.quantity <= d.warn_qty) {
+      qtyEl.classList.add('qty-warning');
+    } else {
+      qtyEl.classList.remove('qty-warning');
+    }
+  }
+
+  const remarkBox = document.getElementById('dRemark');
+  if (remarkBox) {
+    remarkBox.textContent = d.remark || '无';
+    remarkBox.classList.toggle('empty', !d.remark);
+  }
+
+  const img  = document.getElementById('dImage');
+  const none = document.getElementById('dNoImage');
+  const thumbUrl = d.image_thumb_url || d.image_url;
+  const bigUrl   = d.image_url || d.image_thumb_url;
+  if (img && none) {
+    if (thumbUrl) {
+      img.src = thumbUrl;
+      img.style.display = 'block';
+      img.onclick = () => showBig(bigUrl);
+      none.style.display = 'none';
+    } else {
+      img.style.display = 'none';
+      none.style.display = 'block';
+    }
+  }
+
+  openModal('detailModal');
+}
+
+/* ============ 导出（带筛选） ============ */
+(function bindExport() {
+  const btn = document.getElementById('btnExport');
+  const mask = document.getElementById('exportMask');
+  const textEl = document.getElementById('exportMaskText');
+  if (!btn || !mask) return;
+
+  const EXPORT_BASE = "{{ url_for('admin.wip_export') }}";
+  let exporting = false;
+
+  function showMask(msg){ textEl.textContent = msg || '正在导出，请稍候…'; mask.style.display = 'flex'; }
+  function hideMask(){ mask.style.display = 'none'; }
+  function setBusy(busy){ exporting = busy; btn.disabled = busy; btn.textContent = busy ? '导出中…' : '导出'; }
+
+  function buildExportUrl() {
+    const form = document.getElementById('searchForm');
+    const qs = new URLSearchParams();
+    if (form) {
+      const no   = form.querySelector('input[name="no"]');
+      const name = form.querySelector('input[name="name"]');
+      const cat  = form.querySelector('select[name="category"]');
+      if (no   && no.value.trim())   qs.set('no', no.value.trim());
+      if (name && name.value.trim()) qs.set('name', name.value.trim());
+      if (cat  && cat.value)         qs.set('category', cat.value);
+    }
+    const s = qs.toString();
+    return EXPORT_BASE + (s ? ('?' + s) : '');
+  }
+
+  btn.addEventListener('click', async () => {
+    if (exporting) return;
+    setBusy(true); showMask('正在导出，请稍候…');
+    try {
+      const resp = await fetch(buildExportUrl(), {
+        method: 'GET',
+        headers: {'Accept': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      let filename = 'wip.xlsx';
+      const cd = resp.headers.get('Content-Disposition') || '';
+      let m = cd.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i);
+      if (m && m[1]) { try { filename = decodeURIComponent(m[1].trim().replace(/^["']|["']$/g, '')); } catch (_) { filename = m[1].trim(); } }
+      textEl.textContent = '正在生成文件…';
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = filename;
+      a.style.display = 'none'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      textEl.textContent = '导出完成'; setTimeout(hideMask, 400);
+    } catch (err) {
+      console.error('导出失败', err); hideMask(); alert('导出失败：\n' + (err.message || err));
+    } finally { setBusy(false); }
+  });
+})();
+
+/* ============ 联想搜索 ============ */
+(function bindLookupWip() {
+  bindLookup(document.getElementById('wKwNo'),   document.getElementById('wKwNoDrop'),   { fillField: 'material_no' });
+  bindLookup(document.getElementById('wKwName'), document.getElementById('wKwNameDrop'), { fillField: 'name' });
+})();
+
+/* ============ 恢复滚动 ============ */
+(function restoreScroll() {
+  const scroller = document.querySelector('.table-scroll');
+  if (!scroller) return;
+  const saved = sessionStorage.getItem('wip_scrollTop');
+  if (saved !== null) {
+    scroller.scrollTop = parseInt(saved, 10) || 0;
+    sessionStorage.removeItem('wip_scrollTop');
+  }
+})();
+</script>
+{% endblock %}
