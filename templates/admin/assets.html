@@ -27,15 +27,15 @@
       <form class="filter" method="get" id="searchForm">
         <input name="no" placeholder="资产编号" value="{{ kw.no }}">
         <input name="name" placeholder="名称" value="{{ kw.name }}">
+        <input name="department" placeholder="部门" value="{{ kw.department }}">
         <input name="area" placeholder="区域" value="{{ kw.area }}">
+        <input name="keeper" placeholder="保管人" value="{{ kw.keeper }}">
         <select name="status">
           <option value="">使用状态</option>
           {% for s in status_options %}
             <option value="{{ s }}" {% if kw.status == s %}selected{% endif %}>{{ s }}</option>
           {% endfor %}
         </select>
-        <input name="department" placeholder="部门" value="{{ kw.department }}">
-        <input name="keeper" placeholder="保管人" value="{{ kw.keeper }}">
         <input type="hidden" name="sort" value="{{ sort }}">
         <input type="hidden" name="order" value="{{ order }}">
         <button type="submit">查找</button>
@@ -55,13 +55,12 @@
             <th style="width:56px;">序号</th>
             <th>图片</th>
             <th>{{ sort_head('asset_no', '资产编号') }}</th>
-            <th>{{ sort_head('asset_type', '资产类别') }}</th>
             <th>{{ sort_head('name', '名称') }}</th>
             <th>规格型号</th>
-            <th>{{ sort_head('status', '使用状态') }}</th>
-            <th>保管人</th>
             <th>部门</th>
             <th>区域</th>
+            <th>保管人</th>
+            <th>{{ sort_head('status', '使用状态') }}</th>
             <th>是否打印</th>
             <th>{{ sort_head('updated_at', '更新时间') }}</th>
             <th>操作</th>
@@ -78,13 +77,12 @@
               {% else %}<span class="no-img">—</span>{% endif %}
             </td>
             <td>{{ a.asset_no }}</td>
-            <td>{{ a.asset_type }}</td>
             <td>{{ a.name }}</td>
             <td>{{ a.spec }}</td>
-            <td>{{ a.status }}</td>
-            <td>{{ a.keeper }}</td>
             <td>{{ a.department }}</td>
             <td>{{ a.area }}</td>
+            <td>{{ a.keeper }}</td>
+            <td>{{ a.status }}</td>
             <td>{{ '是' if a.need_print else '否' }}</td>
             <td>{{ a.updated_at }}</td>
             <td class="op-cell">
@@ -133,7 +131,6 @@
         <div class="detail-section">
           <div class="detail-section-title">基本信息</div>
           <div class="edit-field"><label>资产编号*</label><input name="asset_no" required></div>
-          <div class="edit-field"><label>资产类别编号*</label><input name="asset_type" required></div>
           <div class="edit-field"><label>名称*</label><input name="name" required></div>
           <div class="edit-field"><label>规格型号</label><input name="spec"></div>
           <div class="edit-field"><label>使用状态</label>
@@ -187,7 +184,6 @@
         <div class="detail-section">
           <div class="detail-section-title">基本信息</div>
           <div class="edit-field"><label>资产编号*</label><input name="asset_no" required></div>
-          <div class="edit-field"><label>资产类别编号*</label><input name="asset_type" required></div>
           <div class="edit-field"><label>名称*</label><input name="name" required></div>
           <div class="edit-field"><label>规格型号</label><input name="spec"></div>
           <div class="edit-field"><label>使用状态</label>
@@ -334,7 +330,7 @@ async function delAsset(id){
 function editAsset(a){
   const f = document.getElementById('editForm');
   f.action = API_BASE + '/' + a.id + '/edit';
-  ['asset_no','asset_type','name','spec','status','qr_code','keeper','department','area','product_code','remark','remark2','remark3']
+  ['asset_no', 'name','spec','status','qr_code','keeper','department','area','product_code','remark','remark2','remark3']
     .forEach(k => { if (f[k]) f[k].value = a[k] ?? ''; });
   if (f.need_print) f.need_print.checked = !!a.need_print;
 
@@ -362,7 +358,6 @@ async function openDetail(id){
   if (!j.ok) { alert(j.msg || '读取失败'); return; }
   const d = j.data;
   const set = (id, v) => { const el=document.getElementById(id); if(el) el.textContent = (v===null||v===undefined||v==='')?'-':v; };
-  set('dAssetNo', d.asset_no); set('dAssetType', d.asset_type);
   set('dName', d.name); set('dSpec', d.spec); set('dStatus', d.status);
   set('dQr', d.qr_code); set('dKeeper', d.keeper);
   set('dNeedPrint', d.need_print ? '是' : '否');
@@ -393,7 +388,7 @@ document.querySelectorAll('.btn-detail-asset').forEach(btn=>{
   function setBusy(b){busy=b;btn.disabled=b;btn.textContent=b?'导出中…':'导出';}
   function url(){
     const f=document.getElementById('searchForm'), q=new URLSearchParams();
-    if(f){ ['no','name','asset_type','status','department','keeper'].forEach(k=>{
+    if(f){ ['no','name','status','department','keeper'].forEach(k=>{
       const el=f.querySelector(`[name="${k}"]`); if(el&&el.value.trim()) q.set(k,el.value.trim());
     });}
     const s=q.toString(); return BASE+(s?'?'+s:'');

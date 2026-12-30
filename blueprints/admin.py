@@ -1109,7 +1109,7 @@ def assets():
     size  = 50
     sort  = request.args.get("sort", "asset_no")
     order = request.args.get("order", "asc")
-    if sort not in ("asset_no", "asset_type", "name", "status", "department", "keeper", "updated_at"):
+    if sort not in ("asset_no", "name", "status", "department", "keeper", "updated_at"):
         sort = "asset_no"
     if order not in ("asc", "desc"):
         order = "asc"
@@ -1135,11 +1135,6 @@ def assets():
         params + [size, (page - 1) * size],
     ).fetchall()
 
-    type_rows = db.execute(
-        "SELECT DISTINCT asset_type FROM fixed_assets WHERE asset_type IS NOT NULL AND asset_type <> '' ORDER BY asset_type"
-    ).fetchall()
-    asset_types = [r["asset_type"] for r in type_rows]
-
     assets = [dict(r) for r in rows]
     max_upload_mb = int(Config.MAX_CONTENT_LENGTH / (1024 * 1024)) if Config.MAX_CONTENT_LENGTH else 0
 
@@ -1147,7 +1142,6 @@ def assets():
         "admin/assets.html",
         assets=assets,
         status_options=ASSET_STATUS_OPTIONS,
-        asset_types=asset_types,
         total=total, page=page, size=size,
         kw={"no": kw_no, "name": kw_name, "area": kw_area,
             "status": kw_status, "department": kw_dept, "keeper": kw_keeper},
@@ -1176,9 +1170,6 @@ def asset_detail(aid):
 def asset_new():
     f = request.form
     no = f["asset_no"].strip()
-    asset_type = f["asset_type"].strip()
-    if not asset_type:
-        return jsonify(ok=False, msg="资产类别编号不能为空")
 
     db = get_db()
     orig_rel, thumb_rel = _save_image(request.files.get("image"), no)
@@ -1188,21 +1179,20 @@ def asset_new():
     try:
         db.execute(
             """INSERT INTO fixed_assets(
-                   asset_no, asset_type, name, spec, status, qr_code,
+                   asset_no, name, spec, status, qr_code,
                    image, image_thumb, keeper, need_print,
-                   department, area, product_code,
-                   remark, remark2, remark3, updated_at
-               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now','localtime'))""",
+                   department, area, product_code, remark, updated_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now','localtime'))""",
             (
-                no, asset_type, f["name"].strip(), f.get("spec", ""),
+                no, f["name"].strip(), f.get("spec", ""),
                 f.get("status", "在用"), qr_code, orig_rel, thumb_rel,
                 f.get("keeper", ""), need_print,
                 f.get("department", ""), f.get("area", ""), f.get("product_code", ""),
-                f.get("remark", ""), f.get("remark2", ""), f.get("remark3", ""),
+                f.get("remark", ""),
             ),
         )
         db.commit()
-        log_action("新增固定资产", no, f"类别:{asset_type}")
+        log_action("新增固定资产", no)
         return jsonify(ok=True)
     except Exception as e:
         _delete_image(orig_rel, thumb_rel)
@@ -1232,28 +1222,23 @@ def asset_edit(aid):
     else:
         final_orig, final_thumb = old_orig, old_thumb
 
-    asset_type = f["asset_type"].strip()
-    if not asset_type:
-        return jsonify(ok=False, msg="资产类别编号不能为空")
-
     qr_code = f.get("qr_code", "").strip() or None
     need_print = 1 if f.get("need_print") in ("1", "on", "true") else 0
 
     try:
         db.execute(
             """UPDATE fixed_assets SET
-                   asset_no=?, asset_type=?, name=?, spec=?, status=?, qr_code=?,
+                   asset_no=?, name=?, spec=?, status=?, qr_code=?,
                    image=?, image_thumb=?, keeper=?, need_print=?,
-                   department=?, area=?, product_code=?,
-                   remark=?, remark2=?, remark3=?,
+                   department=?, area=?, product_code=?, remark=?,
                    updated_at=datetime('now','localtime')
                WHERE id=?""",
             (
-                no, asset_type, f["name"].strip(), f.get("spec", ""),
+                no, f["name"].strip(), f.get("spec", ""),
                 f.get("status", "在用"), qr_code, final_orig, final_thumb,
                 f.get("keeper", ""), need_print,
                 f.get("department", ""), f.get("area", ""), f.get("product_code", ""),
-                f.get("remark", ""), f.get("remark2", ""), f.get("remark3", ""),
+                f.get("remark", ""),
                 aid,
             ),
         )
@@ -1264,7 +1249,7 @@ def asset_edit(aid):
     if old_orig and (old_orig != final_orig or old_thumb != final_thumb):
         _delete_image(old_orig, old_thumb)
 
-    log_action("编辑固定资产", no, f"类别:{asset_type}")
+    log_action("编辑固定资产", no)
     return jsonify(ok=True)
 
 
@@ -1296,7 +1281,6 @@ def assets_export():
     db = get_db()
     kw_no     = request.args.get("no", "").strip()
     kw_name   = request.args.get("name", "").strip()
-    kw_type   = request.args.get("asset_type", "").strip()
     kw_status = request.args.get("status", "").strip()
     kw_dept   = request.args.get("department", "").strip()
     kw_keeper = request.args.get("keeper", "").strip()
@@ -1304,7 +1288,6 @@ def assets_export():
     where, params = [], []
     if kw_no:     where.append("asset_no LIKE ?");   params.append(f"%{kw_no}%")
     if kw_name:   where.append("name LIKE ?");       params.append(f"%{kw_name}%")
-    if kw_type:   where.append("asset_type = ?");    params.append(kw_type)
     if kw_status: where.append("status = ?");        params.append(kw_status)
     if kw_dept:   where.append("department LIKE ?"); params.append(f"%{kw_dept}%")
     if kw_keeper: where.append("keeper LIKE ?");     params.append(f"%{kw_keeper}%")
@@ -1315,29 +1298,27 @@ def assets_export():
     wb = Workbook()
     ws = wb.active
     ws.title = "固定资产"
-    ws.append(["资产编号", "资产类别编号", "名称", "规格型号", "使用状态",
+    ws.append(["资产编号", "名称", "规格型号", "使用状态",
                "资产二维码", "保管人", "是否需要打印", "部门", "区域",
                "商品编码", "备注", "图片"])
-    widths = {"A": 16, "B": 14, "C": 20, "D": 16, "E": 10, "F": 20,
-              "G": 10, "H": 12, "I": 12, "J": 12, "K": 16,
-              "L": 20, "M": 18}
+    widths = {"A": 16, "B": 20, "C": 16, "D": 10, "E": 20, "F": 10,
+              "G": 12, "H": 12, "I": 12, "J": 16, "K": 20, "L": 18}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
 
     DISPLAY_W, DISPLAY_H = 80, 80
     for idx, r in enumerate(rows, start=2):
         ws.cell(row=idx, column=1, value=r["asset_no"])
-        ws.cell(row=idx, column=2, value=r["asset_type"])
-        ws.cell(row=idx, column=3, value=r["name"])
-        ws.cell(row=idx, column=4, value=r["spec"])
-        ws.cell(row=idx, column=5, value=r["status"])
-        ws.cell(row=idx, column=6, value=r["qr_code"] or "")
-        ws.cell(row=idx, column=7, value=r["keeper"])
-        ws.cell(row=idx, column=8, value=1 if r["need_print"] else 0)
-        ws.cell(row=idx, column=9, value=r["department"])
-        ws.cell(row=idx, column=10, value=r["area"])
-        ws.cell(row=idx, column=11, value=r["product_code"])
-        ws.cell(row=idx, column=12, value=r["remark"])
+        ws.cell(row=idx, column=2, value=r["name"])
+        ws.cell(row=idx, column=3, value=r["spec"])
+        ws.cell(row=idx, column=4, value=r["status"])
+        ws.cell(row=idx, column=5, value=r["qr_code"] or "")
+        ws.cell(row=idx, column=6, value=r["keeper"])
+        ws.cell(row=idx, column=7, value=1 if r["need_print"] else 0)
+        ws.cell(row=idx, column=8, value=r["department"])
+        ws.cell(row=idx, column=9, value=r["area"])
+        ws.cell(row=idx, column=10, value=r["product_code"])
+        ws.cell(row=idx, column=11, value=r["remark"])
         ws.row_dimensions[idx].height = 65
 
         img_rel = r["image"] or r["image_thumb"]
@@ -1356,13 +1337,13 @@ def assets_export():
                     xl_img = XLImage(bio_img)
                     xl_img.width = DISPLAY_W
                     xl_img.height = DISPLAY_H
-                    ws.add_image(xl_img, f"M{idx}")
+                    ws.add_image(xl_img, f"L{idx}")
                 except Exception as e:
-                    ws.cell(row=idx, column=13, value=f"[图片无法嵌入] {type(e).__name__}")
+                    ws.cell(row=idx, column=12, value=f"[图片无法嵌入] {type(e).__name__}")
             else:
-                ws.cell(row=idx, column=13, value="[文件不存在]")
+                ws.cell(row=idx, column=12, value="[文件不存在]")
         else:
-            ws.cell(row=idx, column=13, value="无")
+            ws.cell(row=idx, column=12, value="无")
 
     ws.freeze_panes = "A2"
     bio = BytesIO()
@@ -1384,10 +1365,10 @@ def assets_template():
     wb = Workbook()
     ws = wb.active
     ws.title = "模板"
-    ws.append(["资产编号", "资产类别编号", "名称", "规格型号", "使用状态",
+    ws.append(["资产编号", "名称", "规格型号", "使用状态",
                "资产二维码", "保管人", "是否需要打印", "部门", "区域",
                "商品编码", "备注"])
-    ws.append(["FA-001", "FA", "示例资产", "M4*10", "在用", "ASSET-FA-001",
+    ws.append(["FA-001", "示例资产", "M4*10", "在用", "ASSET-FA-001",
                "张三", 1, "信息部", "A区", "P001", "备注"])
     bio = BytesIO()
     wb.save(bio)
@@ -1415,15 +1396,12 @@ def assets_import():
     for row in ws.iter_rows(min_row=2, values_only=True):
         if not row or not row[0]:
             continue
-        vals = list(row) + [None] * 14
-        (no, asset_type, name, spec, status, qr_code,
+        vals = list(row) + [None] * 13
+        (no, name, spec, status, qr_code,
          keeper, need_print_raw, department, area,
-         product_code, remark, remark2, remark3) = vals[:14]
+         product_code, remark, remark2, remark3) = vals[:13]
 
         if not no or not name:
-            continue
-        asset_type = (asset_type or "").strip()
-        if not asset_type:
             continue
 
         need_print = 1 if str(need_print_raw).strip() in ("1", "是", "Y", "y", "true", "True") else 0
@@ -1433,12 +1411,12 @@ def assets_import():
         if exist:
             db.execute(
                 """UPDATE fixed_assets SET
-                       asset_type=?, name=?, spec=?, status=?, qr_code=?,
+                       name=?, spec=?, status=?, qr_code=?,
                        keeper=?, need_print=?, department=?, area=?,
                        product_code=?, remark=?, remark2=?, remark3=?,
                        updated_at=datetime('now','localtime')
                    WHERE asset_no=?""",
-                (asset_type, name, spec or "", status or "在用", qr_code,
+                (name, spec or "", status or "在用", qr_code,
                  keeper or "", need_print, department or "", area or "",
                  product_code or "", remark or "", remark2 or "", remark3 or "",
                  str(no)),
@@ -1447,11 +1425,11 @@ def assets_import():
         else:
             db.execute(
                 """INSERT INTO fixed_assets(
-                       asset_no, asset_type, name, spec, status, qr_code,
+                       asset_no, name, spec, status, qr_code,
                        keeper, need_print, department, area,
                        product_code, remark, remark2, remark3
                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (str(no), asset_type, name, spec or "", status or "在用", qr_code,
+                (str(no), name, spec or "", status or "在用", qr_code,
                  keeper or "", need_print, department or "", area or "",
                  product_code or "", remark or "", remark2 or "", remark3 or ""),
             )

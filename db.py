@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS materials (
     image TEXT,            -- 原图相对路径
     image_thumb TEXT,      -- 缩略图相对路径
     updated_at TEXT DEFAULT (datetime('now','localtime')),
-    warn_qty INTEGER       -- 警戒值
+    warn_qty INTEGER,      -- 警戒值
+    keeper TEXT            -- 保管人
 );
 
 CREATE TABLE IF NOT EXISTS in_out_bound_records (
@@ -81,7 +82,6 @@ CREATE TABLE IF NOT EXISTS permissions (
 CREATE TABLE IF NOT EXISTS fixed_assets (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_no      TEXT UNIQUE NOT NULL,          -- 资产编号
-    asset_type    TEXT NOT NULL,                 -- 资产类别编号：资产编号的前几位，相同的
     name          TEXT NOT NULL,                 -- 名称
     spec          TEXT,                          -- 规格型号
     status        TEXT DEFAULT '在用',           -- 使用状态：在用/闲置/维修/报废/借出
@@ -144,8 +144,13 @@ def init_db(app):
             "INSERT INTO users(user_name,password_hash,role,display_name) VALUES(?,?,?,?)",
             ("admin", hash_password("admin123"), "admin", "系统管理员"),
         )
-
     conn.commit()
+
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(materials)").fetchall()]
+    if "keeper" not in cols:
+        conn.execute("ALTER TABLE materials ADD COLUMN keeper TEXT")
+        conn.commit()
+
     conn.close()
 
     app.teardown_appcontext(close_db)
