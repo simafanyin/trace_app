@@ -63,7 +63,7 @@
         <button type="button" class="btn-reset" onclick="resetSearch()">重置</button>
   
         {% if has_perm('materials', 'edit') %}
-          <button type="button" onclick="openModal('newModal')">+ 新增物料</button>
+          <button type="button" onclick="openNewMaterial()">+ 新增物料</button>
           <button type="button" onclick="openModal('importModal')">导入</button>
         {% endif %}
         <button type="button" class="btn" id="btnExport">导出</button>
@@ -188,43 +188,102 @@
 </div>
 
 <!-- ============ 新增 ============ -->
+<!-- ============ 新增物料 ============ -->
 <div id="newModal" class="modal">
-  <form class="modal-box" method="post"
+  <form class="modal-box modal-box-wide edit-modal" method="post"
         action="{{ url_for('admin.material_new') }}"
         enctype="multipart/form-data"
         onsubmit="return submitJson(event,this)">
-    <h3>新增物料</h3>
-    <input name="material_no" placeholder="物料号*" required>
-    <input name="name" placeholder="物料名称*" required>
-    <input name="spec" placeholder="规格型号">
-    <select name="category_0" required>
-      <option value="">一级分类</option>
-      <option value="耗材">耗材</option>
-      <option value="工具">工具</option>
-    </select>
-    <select name="category">
-      {% for t in types %}<option value="{{ t.category }}">{{ t.category }}</option>{% endfor %}
-    </select>
-
-    <input name="unit" placeholder="单位">
-    <input name="quantity" type="number" placeholder="库存" value="0">
-    <div class="edit-field">
-      <label>预警值</label>
-      <input name="warn_qty" type="number" min="0" placeholder="库存 ≤ 预警值时高亮（可选）">
+    <div class="edit-header">
+      <h3>新增物料</h3>
+      <button type="button" class="edit-close" onclick="closeModal('newModal')">✕</button>
     </div>
-    <textarea name="sku" class="edit-sku" rows="2"
-          placeholder="SKU（长文本，可多行）"></textarea>
-    <textarea name="remark" placeholder="备注"></textarea>
 
-    <label class="upload-line">
-      图片：
-      <input type="file" name="image" accept="image/*" onchange="preview(this,'newPreview')">
-    </label>
-    <img id="newPreview" class="preview" style="display:none;">
+    <div class="edit-body">
+      <!-- 左：图片 -->
+      <div class="detail-image-panel">
+        <div class="detail-image-wrap">
+          <img id="newPreview" class="preview" style="display:none;" alt="预览">
+          <div id="newNoImg" class="no-img-box">暂无图片</div>
+        </div>
+        <div class="detail-image-caption">选择图片后显示预览</div>
 
-    <div class="modal-actions">
-      <button type="button" onclick="closeModal('newModal')">取消</button>
-      <button>保存</button>
+        <label class="file-label">
+          <input type="file" name="image" accept="image/*"
+                 onchange="preview(this,'newPreview')" hidden>
+          <span class="file-btn">选择图片</span>
+        </label>
+      </div>
+
+      <!-- 右：字段 -->
+      <div class="detail-fields">
+        <div class="detail-section">
+          <div class="detail-section-title">基本信息</div>
+          <div class="edit-field">
+            <label>物料号 <span class="req">*</span></label>
+            <input name="material_no" placeholder="如 M001" required>
+          </div>
+          <div class="edit-field">
+            <label>物料名称 <span class="req">*</span></label>
+            <input name="name" placeholder="请输入物料名称" required>
+          </div>
+          <div class="edit-field">
+            <label>规格型号</label>
+            <input name="spec" placeholder="如 M4*10">
+          </div>
+          <div class="edit-field">
+            <label>一级分类 <span class="req">*</span></label>
+            <select name="category_0" required>
+              <option value="">请选择</option>
+              <option value="耗材">耗材</option>
+              <option value="工具">工具</option>
+            </select>
+          </div>
+          <div class="edit-field">
+            <label>二级分类</label>
+            <select name="category">
+              <option value="">请选择</option>
+              {% for t in types %}<option value="{{ t.category }}">{{ t.category }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="edit-field">
+            <label>单位</label>
+            <input name="unit" placeholder="如 个 / 盒 / 双">
+          </div>
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">扩展信息</div>
+          <div class="edit-field">
+            <label>SKU</label>
+            <textarea name="sku" class="edit-sku" rows="3"
+                      placeholder="长文本，如 SKU-2024-001，可多行"></textarea>
+          </div>
+          <div class="edit-field">
+            <label>库存</label>
+            <input name="quantity" type="number" min="0" placeholder="0" value="0">
+          </div>
+          <div class="edit-field">
+            <label>预警值</label>
+            <input name="warn_qty" type="number" min="0"
+                   placeholder="库存 ≤ 预警值时高亮（可选）">
+          </div>
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">备注</div>
+          <div class="edit-field">
+            <label>备注</label>
+            <textarea name="remark" class="edit-remark"
+                      placeholder="填写备注信息（可选）"></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="edit-footer">
+      <button type="button" class="btn-secondary" onclick="closeModal('newModal')">取消</button>
+      <button type="submit" class="btn-primary">保存</button>
     </div>
   </form>
 </div>
@@ -624,13 +683,33 @@ document.querySelectorAll('.btn-edit-material').forEach(btn => {
 /* ============ 图片预览 ============ */
 function preview(input, previewId){
   const p = document.getElementById(previewId);
+  const noImg = (previewId === 'newPreview')
+    ? document.getElementById('newNoImg')
+    : document.getElementById('editNoImg');
+
   if (input.files && input.files[0]) {
-    const reader = new FileReader();
-    reader.onload = e => { p.src = e.target.result; p.style.display = 'block'; };
-    reader.readAsDataURL(input.files[0]);
+    const r = new FileReader();
+    r.onload = e => {
+      p.src = e.target.result;
+      p.style.display = 'block';
+      if (noImg) noImg.style.display = 'none';
+    };
+    r.readAsDataURL(input.files[0]);
   } else {
-    p.style.display = 'none'; p.src = '';
+    p.style.display = 'none';
+    p.src = '';
+    if (noImg) noImg.style.display = 'block';
   }
+}
+
+function openNewMaterial(){
+  const f = document.getElementById('newModal').querySelector('form');
+  if (f) f.reset();
+  const p = document.getElementById('newPreview');
+  p.style.display = 'none'; p.src = '';
+  const no = document.getElementById('newNoImg');
+  if (no) no.style.display = 'block';
+  openModal('newModal');
 }
 
 /* ============ 放大 ============ */

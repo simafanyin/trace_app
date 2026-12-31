@@ -41,7 +41,7 @@
         <button type="submit">查找</button>
         <button type="button" class="btn-reset" onclick="resetSearch()">重置</button>
         {% if has_perm('assets', 'edit') %}
-          <button type="button" onclick="openModal('newModal')">+ 新增资产</button>
+          <button type="button" onclick="openNewAsset()">+ 新增资产</button>
           <button type="button" onclick="openModal('importModal')">导入</button>
         {% endif %}
         <button type="button" class="btn" id="btnExport">导出</button>
@@ -123,42 +123,89 @@
   <form class="modal-box modal-box-wide edit-modal" method="post"
         action="{{ url_for('admin.asset_new') }}" enctype="multipart/form-data"
         onsubmit="return submitJson(event,this)">
-    <div class="edit-header"><h3>新增固定资产</h3>
-      <button type="button" class="edit-close" onclick="closeModal('newModal')">✕</button></div>
+    <div class="edit-header">
+      <h3>新增固定资产</h3>
+      <button type="button" class="edit-close" onclick="closeModal('newModal')">✕</button>
+    </div>
+
     <div class="edit-body">
       <div class="detail-image-panel">
-        <div class="detail-image-wrap"><img id="newPreview" class="preview" style="display:none;"></div>
+        <div class="detail-image-wrap">
+          <img id="newPreview" class="preview" style="display:none;" alt="预览">
+          <div id="newNoImg" class="no-img-box">暂无图片</div>
+        </div>
+        <div class="detail-image-caption">选择图片后显示预览</div>
         <label class="file-label">
-          <input type="file" name="image" accept="image/*" onchange="preview(this,'newPreview')" hidden>
+          <input type="file" name="image" accept="image/*"
+                 onchange="preview(this,'newPreview')" hidden>
           <span class="file-btn">选择图片</span>
         </label>
       </div>
+
       <div class="detail-fields">
         <div class="detail-section">
           <div class="detail-section-title">基本信息</div>
-          <div class="edit-field"><label>资产编号*</label><input name="asset_no" required></div>
-          <div class="edit-field"><label>名称*</label><input name="name" required></div>
-          <div class="edit-field"><label>规格型号</label><input name="spec"></div>
-          <div class="edit-field"><label>使用状态</label>
+          <div class="edit-field">
+            <label>资产编号 <span class="req">*</span></label>
+            <input name="asset_no" placeholder="如 FA-001" required>
+          </div>
+          <div class="edit-field">
+            <label>名称 <span class="req">*</span></label>
+            <input name="name" placeholder="请输入资产名称" required>
+          </div>
+          <div class="edit-field">
+            <label>规格型号</label>
+            <input name="spec" placeholder="如 M4*10">
+          </div>
+          <div class="edit-field">
+            <label>使用状态</label>
             <select name="status">
               {% for s in status_options %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
-            </select></div>
-          <div class="edit-field"><label>资产二维码</label><input name="qr_code" placeholder="可留空"></div>
+            </select>
+          </div>
+          <div class="edit-field">
+            <label>资产二维码</label>
+            <input name="qr_code" placeholder="可留空">
+          </div>
         </div>
+
         <div class="detail-section">
           <div class="detail-section-title">保管信息</div>
-          <div class="edit-field"><label>保管人</label><input name="keeper"></div>
-            <input type="checkbox" name="need_print" value="1"></div>
-          <div class="edit-field"><label>部门</label><input name="department"></div>
-          <div class="edit-field"><label>区域</label><input name="area"></div>
-          <div class="edit-field"><label>商品编码</label><input name="product_code"></div>
+          <div class="edit-field">
+            <label>保管人</label>
+            <input name="keeper" placeholder="如 张三">
+          </div>
+          <div class="edit-field edit-field-check">
+            <label>是否需要打印</label>
+            <label class="checkbox-line">
+              <input type="checkbox" name="need_print" value="1">
+              <span>需要打印二维码</span>
+            </label>
+          </div>
+          <div class="edit-field">
+            <label>部门</label>
+            <input name="department">
+          </div>
+          <div class="edit-field">
+            <label>区域</label>
+            <input name="area">
+          </div>
+          <div class="edit-field">
+            <label>商品编码</label>
+            <input name="product_code">
+          </div>
         </div>
+
         <div class="detail-section">
           <div class="detail-section-title">备注</div>
-          <textarea name="remark" class="edit-remark"></textarea>
+          <div class="edit-field">
+            <label>备注</label>
+            <textarea name="remark" class="edit-remark"></textarea>
+          </div>
         </div>
-        </div>
+      </div>
     </div>
+
     <div class="edit-footer">
       <button type="button" class="btn-secondary" onclick="closeModal('newModal')">取消</button>
       <button type="submit" class="btn-primary">保存</button>
@@ -205,10 +252,8 @@
           <div class="edit-field"><label>商品编码</label><input name="product_code"></div>
         </div>
         <div class="detail-section">
-          <div class="detail-section-title">备注</div>
+          <div class="detail-section-title">备注信息</div>
           <div class="edit-field"><label>备注</label><textarea name="remark" class="edit-remark"></textarea></div>
-          <!-- <div class="edit-field"><label>备注2</label><textarea name="remark2" class="edit-remark"></textarea></div>
-          <div class="edit-field"><label>备注3</label><textarea name="remark3" class="edit-remark"></textarea></div> -->
         </div>
       </div>
     </div>
@@ -292,14 +337,37 @@ function resetSearch(){ location.href = location.pathname + '?page=1'; }
 function saveScrollPos(){ const s=document.querySelector('.table-scroll'); if(s) sessionStorage.setItem('assets_scrollTop', s.scrollTop); }
 document.querySelectorAll('.thumb').forEach(img=>img.addEventListener('click',()=>showBig(img.dataset.src)));
 
+function openNewAsset(){
+  const f = document.getElementById('newModal').querySelector('form');
+  if (f) f.reset();
+  const p = document.getElementById('newPreview');
+  p.style.display = 'none'; p.src = '';
+  const no = document.getElementById('newNoImg');
+  if (no) no.style.display = 'block';
+  openModal('newModal');
+}
+
 function preview(input, previewId){
   const p = document.getElementById(previewId);
+  const noImg = (previewId === 'newPreview')
+    ? document.getElementById('newNoImg')
+    : document.getElementById('editNoImg');
+
   if (input.files && input.files[0]) {
     const r = new FileReader();
-    r.onload = e => { p.src = e.target.result; p.style.display='block'; };
+    r.onload = e => {
+      p.src = e.target.result;
+      p.style.display = 'block';
+      if (noImg) noImg.style.display = 'none';
+    };
     r.readAsDataURL(input.files[0]);
-  } else { p.style.display='none'; p.src=''; }
+  } else {
+    p.style.display = 'none';
+    p.src = '';
+    if (noImg) noImg.style.display = 'block';
+  }
 }
+
 function showBig(src){ document.getElementById('bigImg').src=src; document.getElementById('bigImgLayer').style.display='flex'; }
 function hideBig(){ document.getElementById('bigImgLayer').style.display='none'; }
 
@@ -360,8 +428,12 @@ async function openDetail(id){
   if (!j.ok) { alert(j.msg || '读取失败'); return; }
   const d = j.data;
   const set = (id, v) => { const el=document.getElementById(id); if(el) el.textContent = (v===null||v===undefined||v==='')?'-':v; };
-  set('dName', d.name); set('dSpec', d.spec); set('dStatus', d.status);
-  set('dQr', d.qr_code); set('dKeeper', d.keeper);
+  set('dAssetNo', d.asset_no);
+  set('dName', d.name); 
+  set('dSpec', d.spec); 
+  set('dStatus', d.status);
+  set('dQr', d.qr_code); 
+  set('dKeeper', d.keeper);
   set('dNeedPrint', d.need_print ? '是' : '否');
   set('dDepartment', d.department); set('dArea', d.area);
   set('dProductCode', d.product_code); set('dUpdatedAt', d.updated_at);
