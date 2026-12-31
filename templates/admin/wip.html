@@ -1,8 +1,7 @@
 {% extends "base.html" %}
 
-{% macro build_url(no=kw.no, name=kw.name, category=kw.category,
-                   sort=sort, order=order, page=1) -%}
-  ?no={{ no|urlencode }}&name={{ name|urlencode }}&category={{ category|urlencode }}
+{% macro build_url(no=kw.no, name=kw.name, keeper=kw.keeper, sort=sort, order=order, page=1) -%}
+  ?no={{ no|urlencode }}&name={{ name|urlencode }}&keeper={{ keeper|urlencode }}
   &sort={{ sort|urlencode }}&order={{ order|urlencode }}&page={{ page }}
 {%- endmacro %}
 
@@ -39,6 +38,7 @@
                  value="{{ kw.name }}" autocomplete="off">
           <div class="lookup-drop" id="wKwNameDrop"></div>
         </div>
+        <input name="keeper" placeholder="保管人" value="{{ kw.keeper }}">
 
         <input type="hidden" name="sort"  value="{{ sort }}">
         <input type="hidden" name="order" value="{{ order }}">
@@ -63,6 +63,7 @@
             <th>{{ sort_head('name', '产品名称') }}</th>
             <th>{{ sort_head('quantity', '库存') }}</th>
             <th>单位</th>
+            <th>保管人</th>
             <th>规格</th>
             <th>备注</th>
             <th>{{ sort_head('updated_at', '更新时间') }}</th>
@@ -87,6 +88,7 @@
             <td>{{ m.name }}</td>
             <td>{{ m.quantity }}</td>
             <td>{{ m.unit }}</td>
+            <td>{{ m.keeper or '' }}</td>
             <!-- ★ spec截断：只显示前 10 字，悬停看全文 -->
             <td class="remark-cell" title="{{ m.spec or '' }}">
               {% if m.spec %}
@@ -169,6 +171,7 @@
       {% for t in types %}<option value="{{ t.category }}">{{ t.category }}</option>{% endfor %}
     </select>
     <input name="unit" placeholder="单位">
+    <div class="edit-field"><label>保管人</label><input name="keeper" placeholder="如 张三"></div>
     <input name="quantity" type="number" placeholder="库存" value="0">
     <div class="edit-field">
       <label>预警值</label>
@@ -248,6 +251,7 @@
             <label>单位</label>
             <input name="unit" placeholder="如 个 / 盒 / 双">
           </div>
+          <div class="edit-field"><label>保管人</label><input name="keeper"></div>
         </div>
 
         <div class="detail-section">
@@ -343,11 +347,16 @@
   </form>
 </div>
 
-
+<!-- ============ 详情弹框 ============ -->
 <div id="detailModal" class="modal">
   <div class="modal-box modal-box-wide detail-modal">
     <div class="detail-header">
-      <h3>半成品详情</h3>
+      <div class="detail-header-left">
+        <h3>半成品详情</h3>
+        {% if has_perm('wip', 'view') %}
+          <button type="button" class="btn-records" id="btnWipRecords">出入库记录</button>
+        {% endif %}
+      </div>
       <button type="button" class="detail-close" onclick="closeModal('detailModal')">✕</button>
     </div>
     <div class="detail-body">
@@ -367,6 +376,7 @@
             <div class="detail-row"><span class="label">规格型号</span><b class="value" id="dSpec">-</b></div>
             <div class="detail-row"><span class="label">当前库存</span><b class="value value-qty" id="dQuantity">0</b></div>
             <div class="detail-row"><span class="label">单位</span><b class="value" id="dUnit">-</b></div>
+            <div class="detail-row"><span class="label">保管人</span><b class="value" id="dKeeper">-</b></div>
           </div>
         </div>
         <div class="detail-section">
@@ -374,6 +384,40 @@
           <div class="detail-remark-box" id="dRemarkBox"><span id="dRemark">无</span></div>
         </div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 出入库记录弹框 ============ -->
+<div id="wipRecordsModal" class="modal">
+  <div class="modal-box modal-box-wide dd-modal">
+    <div class="dd-header">
+      <h3>出入库记录</h3>
+      <button type="button" class="dd-close" onclick="closeModal('wipRecordsModal')">✕</button>
+    </div>
+
+    <div class="dd-summary">
+      <span>物料号：<b id="wipRecNo">-</b></span>
+      <span style="margin-left:16px;">名称：<b id="wipRecName">-</b></span>
+      <span style="margin-left:16px;">实时数量：<b id="wipRecQty" class="qty">-</b></span>
+    </div>
+
+    <div class="dd-body">
+      <table class="dd-table">
+        <thead>
+          <tr>
+            <th style="width:150px;">时间</th>
+            <th style="width:70px;">出入库</th>
+            <th style="width:70px;">数量</th>
+            <th style="width:60px;">单位</th>
+            <th style="width:90px;">操作员</th>
+            <th>备注</th>
+          </tr>
+        </thead>
+        <tbody id="wipRecBody">
+          <tr><td colspan="6" class="empty-row">加载中…</td></tr>
+        </tbody>
+      </table>
     </div>
   </div>
 </div>
@@ -409,7 +453,7 @@ document.querySelectorAll('.thumb').forEach(img => {
 function editMaterial(m){
   const f = document.getElementById('editForm');
   f.action = API_BASE + '/' + encodeURIComponent(m.material_no) + '/edit';
-  const simpleFields = ['material_no','name','spec','unit','quantity','remark','sku','warn_qty'];
+  const simpleFields = ['material_no','name','spec','unit','quantity','remark','sku','warn_qty','keeper'];
   for (const k of simpleFields) if (f[k]) f[k].value = m[k] ?? '';
 
   const sel = document.getElementById('editCategory');
@@ -456,6 +500,56 @@ function preview(input, previewId){
 }
 function showBig(src){ document.getElementById('bigImg').src = src; document.getElementById('bigImgLayer').style.display = 'flex'; }
 function hideBig(){ document.getElementById('bigImgLayer').style.display = 'none'; }
+
+/* ============ 出入库记录 ============ */
+document.getElementById('btnWipRecords')?.addEventListener('click', async () => {
+  if (!currentWipNo) return;
+
+  openModal('wipRecordsModal');
+  const body = document.getElementById('wipRecBody');
+  body.innerHTML = '<tr><td colspan="6" class="empty-row">加载中…</td></tr>';
+
+  try {
+    const r = await fetch('/admin/api/wip/' + encodeURIComponent(currentWipNo) + '/records');
+    const j = await r.json();
+    if (!j.ok) {
+      body.innerHTML = `<tr><td colspan="6" class="empty-row">${escapeHtml(j.msg || '读取失败')}</td></tr>`;
+      return;
+    }
+
+    const m = j.material || {};
+    document.getElementById('wipRecNo').textContent   = m.material_no || currentWipNo || '-';
+    document.getElementById('wipRecName').textContent = m.name || '-';
+    document.getElementById('wipRecQty').textContent  =
+      (m.quantity ?? 0) + (m.unit ? ' ' + m.unit : '');
+
+    const list = j.records || [];
+    if (!list.length) {
+      body.innerHTML = '<tr><td colspan="6" class="empty-row">暂无出入库记录</td></tr>';
+      return;
+    }
+
+    body.innerHTML = list.map(rec => {
+      const isIn = rec.in_or_out === 'in';
+      const tag = isIn
+        ? '<span class="tag in">入库</span>'
+        : '<span class="tag out">出库</span>';
+      const qty = isIn ? '+' + rec.quantity : '-' + rec.quantity;
+      return `
+        <tr>
+          <td>${escapeHtml(rec.created_at || '')}</td>
+          <td>${tag}</td>
+          <td class="qty">${qty}</td>
+          <td>${escapeHtml(m.unit || '')}</td>
+          <td>${escapeHtml(rec.operator || '')}</td>
+          <td class="remark-cell" title="${escapeHtml(rec.remark || '')}">${escapeHtml(rec.remark || '—')}</td>
+        </tr>
+      `;
+    }).join('');
+  } catch (err) {
+    body.innerHTML = `<tr><td colspan="6" class="empty-row">加载失败：${escapeHtml(err.message)}</td></tr>`;
+  }
+});
 
 /* ============ 新增/编辑提交 ============ */
 async function submitJson(e, form){
@@ -576,6 +670,7 @@ document.querySelectorAll('.btn-detail-material').forEach(btn => {
 });
 
 async function openDetail(no){
+  currentWipNo = no;    
   const r = await fetch(API_BASE + '/' + encodeURIComponent(no) + '/detail');
   const j = await r.json();
   if (!j.ok) { alert(j.msg || '读取失败'); return; }
@@ -590,6 +685,7 @@ async function openDetail(no){
   setText('dName', d.name);
   setText('dSpec', d.spec);
   setText('dUnit', d.unit);
+  setText('dKeeper', d.keeper);
 
   const qtyEl = document.getElementById('dQuantity');
   if (qtyEl) {
@@ -646,10 +742,10 @@ async function openDetail(no){
     if (form) {
       const no   = form.querySelector('input[name="no"]');
       const name = form.querySelector('input[name="name"]');
-      const cat  = form.querySelector('select[name="category"]');
+      const keeper  = form.querySelector('input[name="keeper"]');
       if (no   && no.value.trim())   qs.set('no', no.value.trim());
       if (name && name.value.trim()) qs.set('name', name.value.trim());
-      if (cat  && cat.value)         qs.set('category', cat.value);
+      if (keeper && keeper.value.trim()) qs.set('keeper', keeper.value.trim());
     }
     const s = qs.toString();
     return EXPORT_BASE + (s ? ('?' + s) : '');
@@ -698,4 +794,62 @@ async function openDetail(no){
   }
 })();
 </script>
+
+<style>
+  .detail-header{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 18px 24px;
+    border-bottom: 1px solid #e5e7eb;
+    flex: 0 0 auto;
+    gap: 12px;
+  }
+  
+  .detail-header-left{
+    display: flex;
+    align-items: center;
+    gap: 10px;          /* 标题与按钮间距 */
+    min-width: 0;
+  }
+  
+  .detail-header-left h3{
+    margin: 0;
+    font-size: 17px;
+    color: #111827;
+    white-space: nowrap;
+  }
+  
+  .btn-records{
+    padding: 3px 10px;
+    font-size: 12px;
+    border-radius: 6px;
+    line-height: 1.5;
+    background: #eff6ff;
+    color: #2563eb;
+    border: 1px solid #bfdbfe;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-records:hover{
+    background: #dbeafe;
+    border-color: #93c5fd;
+  }
+  
+  .detail-close{
+    flex: 0 0 auto;
+    background: transparent;
+    border: 0;
+    color: #6b7280;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+  .detail-close:hover{
+    background: #f3f4f6;
+    color: #111827;
+  }
+</style>
 {% endblock %}

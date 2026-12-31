@@ -60,6 +60,36 @@ def log_action(action, target="", detail=""):
     )
     db.commit()
 
+# ============================================================
+# 登录后进入的模块（动态）
+# 模块 -> 默认路由 endpoint（顺序即菜单顺序）
+# ============================================================
+PERM_MODULE_HOME = {
+    "materials": "admin.materials",
+    "wip":       "admin.wip",
+    "assets":    "admin.assets",
+    "types":     "admin.types",
+    "users":     "admin.users",
+    "qrcodes":   "admin.qrcodes",
+    "records":   "admin.records",
+    "logs":      "admin.logs",
+    "stats":     "admin.stats",
+}
+
+def first_perm_endpoint():
+    """
+    返回当前用户第一个有 view 权限的模块对应的 endpoint；
+    都没有则返回 None。
+    admin 账号直接返回 'admin.materials'。
+    """
+    user = session.get("user") or {}
+    if user.get("username") == "admin":
+        return "admin.materials"
+
+    for module, endpoint in PERM_MODULE_HOME.items():
+        if has_perm(module, "view"):
+            return endpoint
+    return None
 
 # ============================================================
 # 权限系统

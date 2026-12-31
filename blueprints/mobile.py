@@ -63,6 +63,7 @@ def inbound():
 
     if request.method == "POST":
         f = request.form
+        remark = f.get("remark", "").strip()
         no = f["material_no"].strip()
         qty = int(f.get("quantity") or 0)
         if qty <= 0:
@@ -106,8 +107,8 @@ def inbound():
             (no, qty, "in", user["display_name"] or user["username"], f.get("remark", "")),
         )
         db.commit()
-        log_action("来料入库", no, f"+{qty}")
-        return jsonify(ok=True, redirect=url_for("mobile.done", msg="入库成功"))
+        log_action("来料入库", no, f"+{qty}" + (f" 备注:{remark}" if remark else ""))
+        return jsonify(ok=True, redirect=url_for("mobile.done", msg="入库成功") )
 
     # 分类下拉需要
     types_rows = db.execute("SELECT * FROM materials_type ORDER BY type_no").fetchall()
@@ -146,7 +147,7 @@ def outbound():
         no  = f["material_no"].strip()
         qty = int(f.get("quantity") or 0)
         belong = f.get("belong", "").strip()
-
+        remark = f.get("remark", "").strip()
         # ✅ 归属必填校验
         if not belong:
             return jsonify(ok=False, msg="请选择归属")
@@ -174,7 +175,7 @@ def outbound():
             ),
         )
         db.commit()
-        log_action("领用出库", no, f"-{qty} 归属:{belong}")
+        log_action("领用出库", no, f"-{qty} 归属:{belong}" + (f" 备注:{remark}" if remark else ""))
         return jsonify(ok=True, redirect=url_for("mobile.done", msg="出库成功"))
 
     # GET
@@ -204,6 +205,7 @@ def stocktake():
 
     if request.method == "POST":
         f = request.form
+        remark = f.get("remark", "").strip()
         no = f["material_no"].strip()
         after = int(f.get("after_qty") or 0)
 
@@ -223,7 +225,7 @@ def stocktake():
             (no, before, after, user["display_name"] or user["username"], f.get("remark", "")),
         )
         db.commit()
-        log_action("数据盘点", no, f"{before} → {after}")
+        log_action("数据盘点", no, f"{before} → {after}" + (f" 备注:{remark}" if remark else ""))
         return jsonify(ok=True, redirect=url_for("mobile.done", msg="盘点成功"))
 
     material = None

@@ -61,7 +61,6 @@
             <th>区域</th>
             <th>保管人</th>
             <th>{{ sort_head('status', '使用状态') }}</th>
-            <th>是否打印</th>
             <th>{{ sort_head('updated_at', '更新时间') }}</th>
             <th>操作</th>
           </tr>
@@ -78,12 +77,19 @@
             </td>
             <td>{{ a.asset_no }}</td>
             <td>{{ a.name }}</td>
-            <td>{{ a.spec }}</td>
+
+            <td title="{{ a.spec or '' }}">
+              {% if a.spec %}
+                {{ a.spec[:20] }}{% if a.spec|length > 20 %}…{% endif %}
+              {% else %}
+                <span ></span>
+              {% endif %}
+            </td>
+
             <td>{{ a.department }}</td>
             <td>{{ a.area }}</td>
             <td>{{ a.keeper }}</td>
             <td>{{ a.status }}</td>
-            <td>{{ '是' if a.need_print else '否' }}</td>
             <td>{{ a.updated_at }}</td>
             <td class="op-cell">
               <button class="btn-detail-asset" data-id="{{ a.id }}">详情</button>
@@ -142,7 +148,6 @@
         <div class="detail-section">
           <div class="detail-section-title">保管信息</div>
           <div class="edit-field"><label>保管人</label><input name="keeper"></div>
-          <div class="edit-field"><label>是否需要打印</label>
             <input type="checkbox" name="need_print" value="1"></div>
           <div class="edit-field"><label>部门</label><input name="department"></div>
           <div class="edit-field"><label>区域</label><input name="area"></div>
@@ -195,7 +200,6 @@
         <div class="detail-section">
           <div class="detail-section-title">保管信息</div>
           <div class="edit-field"><label>保管人</label><input name="keeper"></div>
-          <div class="edit-field"><label>是否需要打印</label><input type="checkbox" name="need_print" value="1"></div>
           <div class="edit-field"><label>部门</label><input name="department"></div>
           <div class="edit-field"><label>区域</label><input name="area"></div>
           <div class="edit-field"><label>商品编码</label><input name="product_code"></div>
@@ -247,7 +251,6 @@
           <div class="detail-section-title">基本信息</div>
           <div class="detail-grid">
             <div class="detail-row"><span class="label">资产编号</span><b class="value" id="dAssetNo">-</b></div>
-            <div class="detail-row"><span class="label">资产类别</span><b class="value" id="dAssetType">-</b></div>
             <div class="detail-row"><span class="label">名称</span><b class="value" id="dName">-</b></div>
             <div class="detail-row"><span class="label">规格型号</span><b class="value" id="dSpec">-</b></div>
             <div class="detail-row"><span class="label">使用状态</span><b class="value" id="dStatus">-</b></div>
@@ -258,7 +261,6 @@
           <div class="detail-section-title">保管信息</div>
           <div class="detail-grid">
             <div class="detail-row"><span class="label">保管人</span><b class="value" id="dKeeper">-</b></div>
-            <div class="detail-row"><span class="label">是否需要打印</span><b class="value" id="dNeedPrint">-</b></div>
             <div class="detail-row"><span class="label">部门</span><b class="value" id="dDepartment">-</b></div>
             <div class="detail-row"><span class="label">区域</span><b class="value" id="dArea">-</b></div>
             <div class="detail-row"><span class="label">商品编码</span><b class="value" id="dProductCode">-</b></div>
@@ -388,7 +390,7 @@ document.querySelectorAll('.btn-detail-asset').forEach(btn=>{
   function setBusy(b){busy=b;btn.disabled=b;btn.textContent=b?'导出中…':'导出';}
   function url(){
     const f=document.getElementById('searchForm'), q=new URLSearchParams();
-    if(f){ ['no','name','status','department','keeper'].forEach(k=>{
+    if(f){ ['no','name','status','department', 'area','keeper'].forEach(k=>{
       const el=f.querySelector(`[name="${k}"]`); if(el&&el.value.trim()) q.set(k,el.value.trim());
     });}
     const s=q.toString(); return BASE+(s?'?'+s:'');

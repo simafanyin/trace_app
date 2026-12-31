@@ -263,16 +263,18 @@ trace_app/
 ├── templates/
 │   ├── base.html
 │   ├── admin/
-│   │   ├── _nav.html
-│   │   ├── login.html
-│   │   ├── materials.html
-│   │   ├── types.html
-│   │   ├── users.html
-│   │   ├── records.html
-│   │   ├── qrcodes.html
-│   │   ├── logs.html
-│   │   ├── stats.html
-│   │   └── 403.html
+│   │   ├── _nav.html  左侧导航栏
+│   │   ├── login.html  登录页面
+│   │   ├── materials.html  低值易耗品管理
+│   │   ├── assets.html  固定资产管理
+│   │   ├── wip.html  半成品管理
+│   │   ├── types.html 物料类别管理
+│   │   ├── users.html 用户管理
+│   │   ├── records.html 出入库记录
+│   │   ├── qrcodes.html 二维码
+│   │   ├── logs.html 操作日志
+│   │   ├── stats.html 数据统计
+│   │   └── 403.html 403
 │   └── mobile/
 │       ├── login.html
 │       ├── home.html
@@ -282,16 +284,25 @@ trace_app/
 │       ├── stocktake.html
 │       └── done.html
 └── static/
-    ├── admin/admin.css
+    ├── admin/
+    │   |── admin.css
+    │   ├── assets.css
+    │   ├── categories.css
+    │   ├── login.css
+    │   ├── logs.css
+    │   ├── materials.css
+    │   ├── qrcodes.css
+    │   ├── records.css
+    │   ├── stats.css
+    │   ├── types.css
+    │   ├── wip.css
+    │   └── users.css
     ├── mobile/mobile.css
     ├── vendor/chart.umd.min.js
     └── uploads/
         ├── original/
         └── thumb/
 ```
-
-
-
 ------
 
 ## 3. 配置 `config.py`

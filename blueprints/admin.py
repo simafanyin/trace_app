@@ -12,7 +12,8 @@ from db import get_db
 
 from utils import (hash_password, verify_password, login_required,
                    log_action, has_perm, get_user_perms, save_user_perms,
-                   require_perm, PERM_MODULES, PERM_MODULE_NAMES)
+                   require_perm, PERM_MODULES, PERM_MODULE_NAMES,
+                   first_perm_endpoint)
 
 
 # 物料图片处理
@@ -98,6 +99,7 @@ def _to_int(v):
 # ============================================================
 # 登录 / 登出
 # ============================================================
+
 @admin_bp.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
@@ -113,10 +115,17 @@ def login():
                 "display_name": row["display_name"],
             }
             log_action("登录", u)
-            return redirect(url_for("admin.materials"))
+            ep = first_perm_endpoint()
+            if ep:
+                return redirect(url_for(ep))
+            return redirect(url_for("admin.no_perm"))
         flash("账号或密码错误")
     return render_template("admin/login.html")
 
+@admin_bp.route("/no-perm")
+@login_required("admin")
+def no_perm():
+    return render_template("admin/403.html")
 
 @admin_bp.route("/logout")
 def logout():
@@ -348,6 +357,7 @@ def material_image_delete(no):
 def material_inbound(no):
     f = request.form
     qty = int(f.get("quantity") or 0)
+    remark = f.get("remark", "").strip()
     if qty <= 0:
         return jsonify(ok=False, msg="数量必须大于 0")
 
@@ -368,7 +378,7 @@ def material_inbound(no):
         (no, qty, "in", user["display_name"] or user["username"], f.get("remark", "")),
     )
     db.commit()
-    log_action("来料入库", no, f"+{qty}")
+    log_action("来料入库", no, f"+{qty}" + (f" 备注:{remark}" if remark else ""))
     return jsonify(ok=True, msg=f"入库成功 +{qty}")
 
 
@@ -379,6 +389,7 @@ def material_outbound(no):
     f = request.form
     qty = int(f.get("quantity") or 0)
     belong = f.get("belong", "").strip()
+    remark = f.get("remark", "").strip()
 
     if not belong:
         return jsonify(ok=False, msg="请选择归属")
@@ -404,7 +415,7 @@ def material_outbound(no):
         (no, qty, "out", user["display_name"] or user["username"], belong, f.get("remark", "")),
     )
     db.commit()
-    log_action("领用出库", no, f"-{qty} 归属:{belong}")
+    log_action("领用出库", no, f"-{qty} 归属:{belong}"  + (f" 备注:{remark}" if remark else ""))
     return jsonify(ok=True, msg=f"出库成功 -{qty}")
 
 
@@ -414,6 +425,7 @@ def material_outbound(no):
 def material_stocktake(no):
     f = request.form
     after = int(f.get("after_qty") or 0)
+    remark = f.get("remark", "").strip()
     if after < 0:
         return jsonify(ok=False, msg="盘点数量不能为负")
 
@@ -435,7 +447,7 @@ def material_stocktake(no):
         (no, before, after, user["display_name"] or user["username"], f.get("remark", "")),
     )
     db.commit()
-    log_action("数据盘点", no, f"{before} → {after}")
+    log_action("数据盘点", no, f"{before} → {after}"  + (f" 备注:{remark}" if remark else ""))
     return jsonify(ok=True, msg=f"盘点成功 {before} → {after}")
 
 
@@ -640,13 +652,14 @@ WIP_CATEGORY_0 = "WIP"
 @require_perm("wip", "view")
 def wip():
     db = get_db()
-    kw_no   = request.args.get("no", "").strip()
-    kw_name = request.args.get("name", "").strip()
-    page    = int(request.args.get("page", 1))
-    size    = 300
-    sort    = request.args.get("sort", "material_no")
-    order   = request.args.get("order", "asc")
-    if sort not in ("material_no", "name", "quantity", "updated_at"):
+    kw_no     = request.args.get("no", "").strip()
+    kw_name   = request.args.get("name", "").strip()
+    kw_keeper = request.args.get("keeper", "").strip()
+    page  = int(request.args.get("page", 1))
+    size  = 300
+    sort  = request.args.get("sort", "material_no")
+    order = request.args.get("order", "asc")
+    if sort not in ("material_no", "name", "quantity", "keeper", "updated_at"):
         sort = "material_no"
     if order not in ("asc", "desc"):
         order = "asc"
@@ -654,25 +667,20 @@ def wip():
     where = ["category_0 = ?"]
     params = [WIP_CATEGORY_0]
     if kw_no:
-        where.append("material_no LIKE ?")
-        params.append(f"%{kw_no}%")
+        where.append("material_no LIKE ?"); params.append(f"%{kw_no}%")
     if kw_name:
-        where.append("name LIKE ?")
-        params.append(f"%{kw_name}%")
+        where.append("name LIKE ?");       params.append(f"%{kw_name}%")
+    if kw_keeper:
+        where.append("keeper LIKE ?");     params.append(f"%{kw_keeper}%")
     where_sql = "WHERE " + " AND ".join(where)
 
-    total = db.execute(
-        f"SELECT COUNT(*) FROM materials {where_sql}", params
-    ).fetchone()[0]
-
+    total = db.execute(f"SELECT COUNT(*) FROM materials {where_sql}", params).fetchone()[0]
     rows = db.execute(
         f"SELECT * FROM materials {where_sql} ORDER BY {sort} {order} LIMIT ? OFFSET ?",
         params + [size, (page - 1) * size],
     ).fetchall()
 
-    types_rows = db.execute(
-        "SELECT * FROM materials_type ORDER BY type_no"
-    ).fetchall()
+    types_rows = db.execute("SELECT * FROM materials_type ORDER BY type_no").fetchall()
 
     materials = [dict(r) for r in rows]
     types = [dict(t) for t in types_rows]
@@ -683,12 +691,9 @@ def wip():
         materials=materials,
         types=types,
         belongs=BELONG_OPTIONS,
-        total=total,
-        page=page,
-        size=size,
-        kw={"no": kw_no, "name": kw_name},
-        sort=sort,
-        order=order,
+        total=total, page=page, size=size,
+        kw={"no": kw_no, "name": kw_name, "keeper": kw_keeper},
+        sort=sort, order=order,
         wip_category_0=WIP_CATEGORY_0,
         max_upload_mb=max_upload_mb,
     )
@@ -709,13 +714,13 @@ def wip_new():
 
     try:
         db.execute(
-            """INSERT INTO materials(material_no,name,spec,category_0,category,unit,remark,sku,quantity,warn_qty,image,image_thumb,updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,datetime('now','localtime'))""",
+            """INSERT INTO materials(material_no,name,spec,category_0,category,unit,remark,sku,quantity,warn_qty,image,image_thumb,keeper,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now','localtime'))""",
             (
                 no,
                 f["name"].strip(),
                 f.get("spec", ""),
-                WIP_CATEGORY_0,                     # 固定 WIP
+                WIP_CATEGORY_0,
                 f.get("category", ""),
                 f.get("unit", ""),
                 f.get("remark", ""),
@@ -724,6 +729,7 @@ def wip_new():
                 warn_qty,
                 orig_rel,
                 thumb_rel,
+                f.get("keeper", ""),
             ),
         )
         db.commit()
@@ -763,17 +769,18 @@ def wip_edit(no):
 
     db.execute(
         """UPDATE materials SET name=?,spec=?,category_0=?,category=?,unit=?,remark=?,sku=?,
-       warn_qty=?, image=?, image_thumb=?, updated_at=datetime('now','localtime')
+       warn_qty=?, keeper=?, image=?, image_thumb=?, updated_at=datetime('now','localtime')
        WHERE material_no=?""",
         (
             f["name"],
             f.get("spec", ""),
-            WIP_CATEGORY_0,                     # 固定 WIP，不允许改成耗材/工具
+            WIP_CATEGORY_0,
             f.get("category", ""),
             f.get("unit", ""),
             f.get("remark", ""),
             f.get("sku", ""),
             warn_qty,
+            f.get("keeper", ""),
             final_orig,
             final_thumb,
             no,
@@ -813,6 +820,7 @@ def wip_delete(no):
 def wip_inbound(no):
     f = request.form
     qty = int(f.get("quantity") or 0)
+    remark = f.get("remark", "").strip()
     if qty <= 0:
         return jsonify(ok=False, msg="数量必须大于 0")
 
@@ -833,7 +841,7 @@ def wip_inbound(no):
         (no, qty, "in", user["display_name"] or user["username"], f.get("remark", "")),
     )
     db.commit()
-    log_action("半成品入库", no, f"+{qty}")
+    log_action("半成品入库", no, f"+{qty}" + (f" 备注:{remark}" if remark else ""))
     return jsonify(ok=True, msg=f"入库成功 +{qty}")
 
 
@@ -844,7 +852,7 @@ def wip_outbound(no):
     f = request.form
     qty = int(f.get("quantity") or 0)
     belong = f.get("belong", "").strip()
-
+    remark = f.get("remark", "").strip()
     if not belong:
         return jsonify(ok=False, msg="请选择归属")
     if belong not in BELONG_OPTIONS:
@@ -869,7 +877,7 @@ def wip_outbound(no):
         (no, qty, "out", user["display_name"] or user["username"], belong, f.get("remark", "")),
     )
     db.commit()
-    log_action("半成品出库", no, f"-{qty} 归属:{belong}")
+    log_action("半成品出库", no, f"-{qty} 归属:{belong}" + (f" 备注:{remark}" if remark else ""))
     return jsonify(ok=True, msg=f"出库成功 -{qty}")
 
 
@@ -878,6 +886,7 @@ def wip_outbound(no):
 @require_perm("wip", "edit")
 def wip_stocktake(no):
     f = request.form
+    remark = f.get("remark", "").strip()
     after = int(f.get("after_qty") or 0)
     if after < 0:
         return jsonify(ok=False, msg="盘点数量不能为负")
@@ -900,7 +909,7 @@ def wip_stocktake(no):
         (no, before, after, user["display_name"] or user["username"], f.get("remark", "")),
     )
     db.commit()
-    log_action("半成品盘点", no, f"{before} → {after}")
+    log_action("半成品盘点", no, f"{before} → {after}" + (f" 备注:{remark}" if remark else ""))
     return jsonify(ok=True, msg=f"盘点成功 {before} → {after}")
 
 
@@ -917,6 +926,42 @@ def wip_detail(no):
     data["image_thumb_url"] = f"/static/{data['image_thumb'] or data['image']}" if (data.get("image") or data.get("image_thumb")) else None
     return jsonify(ok=True, data=data)
 
+@admin_bp.route("/api/wip/<no>/records")
+@login_required("admin")
+@require_perm("wip", "view")
+def wip_records(no):
+    """半成品出入库记录（倒序），供详情弹框使用。
+    返回：{ok, material:{material_no,name,quantity,unit}, records:[...]}
+    """
+    db = get_db()
+    row = db.execute(
+        "SELECT material_no, name, quantity, unit FROM materials WHERE material_no=?",
+        (no,),
+    ).fetchone()
+    if not row:
+        return jsonify(ok=False, msg="产品不存在")
+
+    rec_rows = db.execute(
+        """SELECT r.id, r.created_at, r.in_or_out, r.quantity,
+                  r.operator, r.belong, r.remark
+           FROM in_out_bound_records r
+           WHERE r.material_no = ?
+           ORDER BY r.id DESC
+           LIMIT 500""",
+        (no,),
+    ).fetchall()
+
+    return jsonify(
+        ok=True,
+        material={
+            "material_no": row["material_no"],
+            "name": row["name"],
+            "quantity": row["quantity"],
+            "unit": row["unit"],
+        },
+        records=[dict(r) for r in rec_rows],
+    )
+
 
 @admin_bp.route("/wip/export")
 @login_required("admin")
@@ -930,13 +975,16 @@ def wip_export():
     db = get_db()
     kw_no   = request.args.get("no", "").strip()
     kw_name = request.args.get("name", "").strip()
+    kw_keeper = request.args.get("keeper", "").strip()
 
     where = ["category_0 = ?"]
     params = [WIP_CATEGORY_0]
     if kw_no:
         where.append("material_no LIKE ?"); params.append(f"%{kw_no}%")
     if kw_name:
-        where.append("name LIKE ?");       params.append(f"%{kw_name}%")
+        where.append("name LIKE ?"); params.append(f"%{kw_name}%")
+    if kw_keeper:
+        where.append("keeper LIKE ?");  params.append(f"%{kw_keeper}%")
     where_sql = "WHERE " + " AND ".join(where)
 
     rows = db.execute(
@@ -948,8 +996,8 @@ def wip_export():
     ws = wb.active
     ws.title = "半成品"
 
-    ws.append(["产品编号", "产品名称", "规格型号", "库存", "单位", "备注", "图片"])
-    col_widths = {"A": 16, "B": 20, "C": 16, "D": 12, "E": 20, "F": 20, "G": 80}
+    ws.append(["产品编号", "产品名称", "规格型号", "库存", "单位", "保管人", "备注", "图片"])
+    col_widths = {"A": 16, "B": 20, "C": 16, "D": 12, "E": 12, "F": 12, "G": 20, "H": 80}
     for col, w in col_widths.items():
         ws.column_dimensions[col].width = w
 
@@ -960,7 +1008,8 @@ def wip_export():
         ws.cell(row=idx, column=3, value=r["spec"])
         ws.cell(row=idx, column=4, value=r["quantity"])
         ws.cell(row=idx, column=5, value=r["unit"])
-        ws.cell(row=idx, column=6, value=r["remark"])
+        ws.cell(row=idx, column=6, value=r["keeper"])
+        ws.cell(row=idx, column=7, value=r["remark"])
         ws.row_dimensions[idx].height = 65
 
         img_rel = r["image"] or r["image_thumb"]
@@ -979,13 +1028,13 @@ def wip_export():
                     xl_img = XLImage(bio_img)
                     xl_img.width  = DISPLAY_W
                     xl_img.height = DISPLAY_H
-                    ws.add_image(xl_img, f"G{idx}")
+                    ws.add_image(xl_img, f"H{idx}")
                 except Exception as e:
-                    ws.cell(row=idx, column=7, value=f"[图片无法嵌入] {type(e).__name__}")
+                    ws.cell(row=idx, column=8, value=f"[图片无法嵌入] {type(e).__name__}")
             else:
-                ws.cell(row=idx, column=7, value="[文件不存在]")
+                ws.cell(row=idx, column=8, value="[文件不存在]")
         else:
-            ws.cell(row=idx, column=7, value="无")
+            ws.cell(row=idx, column=8, value="无")
 
     ws.freeze_panes = "A2"
     bio = BytesIO()
@@ -1008,8 +1057,8 @@ def wip_template():
     wb = Workbook()
     ws = wb.active
     ws.title = "模板"
-    ws.append(["产品编号", "产品名称", "规格型号", "库存", "单位", "备注"])
-    ws.append(["W001", "示例半成品", "M4*10", 0, "个", "备注"])
+    ws.append(["产品编号", "产品名称", "规格型号", "库存", "单位", "保管人", "备注"])
+    ws.append(["W001", "示例半成品", "M4*10", 0, "个", "张三", "备注"])
     bio = BytesIO()
     wb.save(bio)
     bio.seek(0)
@@ -1037,51 +1086,30 @@ def wip_import():
         if not row or not row[0]:
             continue
 
-        vals = list(row) + [None] * 6
-        # 模板列：产品编号, 产品名称, 规格型号, 库存, 单位, 备注
-        no, name, spec, qty_raw, unit, remark = vals[:6]
+        vals = list(row) + [None] * 7
+        # 列：产品编号, 产品名称, 规格型号, 库存, 单位, 保管人, 备注
+        no, name, spec, qty_raw, unit, keeper, remark = vals[:7]
         if not name:
             continue
-
         qty = _to_int(qty_raw)
 
-        exist = db.execute(
-            "SELECT 1 FROM materials WHERE material_no=?", (str(no),)
-        ).fetchone()
-
+        exist = db.execute("SELECT 1 FROM materials WHERE material_no=?", (str(no),)).fetchone()
         if exist:
             db.execute(
                 """UPDATE materials SET name=?, spec=?, category_0=?, category=?, unit=?,
-                       remark=?, sku=?, quantity=?, updated_at=datetime('now','localtime')
+                       remark=?, sku=?, quantity=?, keeper=?,
+                       updated_at=datetime('now','localtime')
                    WHERE material_no=?""",
-                (
-                    name or "",
-                    spec or "",
-                    WIP_CATEGORY_0,
-                    "",
-                    unit or "",
-                    remark or "",
-                    "",
-                    qty,
-                    str(no),
-                ),
+                (name or "", spec or "", WIP_CATEGORY_0, "",
+                 unit or "", remark or "", "", qty, keeper or "", str(no)),
             )
             n_upd += 1
         else:
             db.execute(
-                """INSERT INTO materials(material_no,name,spec,category_0,category,unit,remark,sku,quantity)
-                   VALUES(?,?,?,?,?,?,?,?,?)""",
-                (
-                    str(no),
-                    name or "",
-                    spec or "",
-                    WIP_CATEGORY_0,
-                    "",
-                    unit or "",
-                    remark or "",
-                    "",
-                    qty,
-                ),
+                """INSERT INTO materials(material_no,name,spec,category_0,category,unit,remark,sku,quantity,keeper)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (str(no), name or "", spec or "", WIP_CATEGORY_0, "",
+                 unit or "", remark or "", "", qty, keeper or ""),
             )
             n_add += 1
 
